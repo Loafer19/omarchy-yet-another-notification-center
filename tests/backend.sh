@@ -278,6 +278,10 @@ else
 fi
 
 echo "== omapager (Omarchy 4.5: live.json / history.json)"
+# Pin the clock just after the fixture timestamps (26 Oct 2026). sync prunes
+# with the default keepDays (30), so without this every row disappears once
+# those dates are more than a month old.
+export YANC_NOW_MS=1793013000000
 fx=$here/fixtures/omapager
 o=$tmp/omapager
 O() { YANC_SRC_DIR=$o/src YANC_STORE=$o/store bash "$backend" "$@"; }
