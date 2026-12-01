@@ -7,16 +7,18 @@
 # images and the real history is never read. Needs qs, jq, magick and the
 # Omarchy shell (Commons, Ui); skips cleanly without them. Colors follow the
 # active Omarchy theme.
+# tmp, cfg and out are shared with vendor/yoyo-ui/preview/lib.sh.
+# shellcheck disable=SC2154
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "${1:-$root}" && cd "${1:-$root}" && pwd)
-shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
-for tool in qs jq magick; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "SKIP  render-previews (no $tool)"; exit 0; }
-done
-[[ -d $shell_dir/Ui && -d $shell_dir/Commons ]] || { echo "SKIP  render-previews (no Omarchy shell at $shell_dir)"; exit 0; }
-
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/nc-previews.XXXXXX")
+# Skip checks, the config dir (Omarchy's Commons and Ui, the KeyboardPanel stub,
+# a copy of this plugin) and the offscreen qs run come from the vendored
+# yoyo-ui preview kit (vendor/yoyo-ui/preview/lib.sh); the fixture, the
+# watcher cleanup and the images are ours.
+# shellcheck source=/dev/null
+source "$root/vendor/yoyo-ui/preview/lib.sh"
+yoyo_preview_init nc jq magick
 # The service starts a store watcher (inotifywait) that outlives qs; stop
 # everything still running from the temp dir before the next render.
 reap() {
@@ -25,33 +27,18 @@ reap() {
   pkill -9 -f -- "$tmp/" 2>/dev/null || true
 }
 trap 'reap; rm -rf "$tmp"' EXIT
-cfg=$tmp/cfg
-mkdir -p "$cfg/plugin"
-ln -s "$shell_dir/Commons" "$cfg/Commons"
-# Ui is Omarchy's, except KeyboardPanel: a layer-shell window cannot map
-# offscreen, so a stub draws the same card in a plain Item.
-mkdir -p "$cfg/Ui"
-for f in "$shell_dir"/Ui/*; do ln -s "$f" "$cfg/Ui/"; done
-rm -f "$cfg/Ui/KeyboardPanel.qml"
-cp "$root/tests/preview/KeyboardPanel.qml" "$cfg/Ui/KeyboardPanel.qml"
-tar -C "$root" --exclude=.git --exclude='./preview*.png' --exclude='./docs' -cf - . | tar -C "$cfg/plugin" -xf -
+yoyo_preview_stage "$root" --exclude='./docs'
 cp "$root/tests/preview/shell.qml" "$cfg/shell.qml"
 st=$tmp/state
 mkdir -p "$out/docs"
 
 render() { # render FILE ENTRY [VAR=VALUE ...]
-  local name=$1 file=$out/$1 entry=$cfg/$2 log=$tmp/${1//\//_}.log
-  shift 2
+  local rc=0
   rm -rf "$st"; bash "$root/tests/preview/fixture.sh" "$st"
-  env "$@" XDG_STATE_HOME="$st" YANC_SRC_DIR="$st/omarchy/notifications" \
-    YANC_STORE="$st/omarchy/yoyo.notification-center" PREVIEW_OUT="$file" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-    QT_SCALE_FACTOR="${PREVIEW_SCALE:-2}" timeout 40 qs -p "$entry" > "$log" 2>&1 || true
+  yoyo_preview_render "$@" XDG_STATE_HOME="$st" YANC_SRC_DIR="$st/omarchy/notifications" \
+    YANC_STORE="$st/omarchy/yoyo.notification-center" || rc=$?
   reap
-  if grep -q '^.*saved ' "$log" && [[ -s $file ]]; then
-    echo "saved $file"
-  else
-    echo "FAIL  render $name" >&2; tail -n 20 "$log" >&2; return 1
-  fi
+  return "$rc"
 }
 render preview.png shell.qml PREVIEW_TAB=history
 render docs/trash.png shell.qml PREVIEW_TAB=trash

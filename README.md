@@ -148,32 +148,22 @@ The screenshots (`preview.png`, `docs/*.png`) are rendered offscreen with
 invented notifications: `tools/render-previews.sh` (needs `qs`, `jq`,
 `magick` and the Omarchy shell) runs the real service and panel on a
 throwaway store from `tests/preview/fixture.sh`, so your own history is never
-read.
+read. The offscreen `KeyboardPanel` stand-in and the render plumbing come from
+the vendored yoyo-ui kit (`vendor/yoyo-ui/preview/`).
+
+## Releasing
+
+Releases are automatic. To ship a change: bump `version` in `manifest.json`,
+add a `## vX.Y.Z` section on top of [CHANGELOG.md](CHANGELOG.md) (move the
+`## Unreleased` entries into it) and merge to `master`.
+[`release.yml`](.github/workflows/release.yml) then tags that commit `vX.Y.Z`
+and publishes a GitHub release with the section as its notes. A push whose
+version is already tagged releases nothing, and nothing is tagged by hand.
 
 ## Changelog
 
-Full notes on the [Releases](https://github.com/Loafer19/omarchy-yet-another-notification-center/releases) page.
-
-- **1.5.4**: security: Copy hands the text to `wl-copy` on stdin instead of
-  its command line, so it no longer shows in `/proc/<pid>/cmdline` of the
-  clipboard owner (readable by other local users).
-- **1.5.3**: one IPC handler, owned by the service (no duplicate-handler
-  warning with several monitors).
-- **1.5.2**: marketplace readiness: screenshots re-rendered offscreen from
-  made-up notifications (`tools/render-previews.sh`), CI on every push, a
-  License section; no behaviour change.
-- **1.5.1**: code split into `service/`, `components/` and
-  `scripts/lib/`, with no behaviour change; more tests (cursor, setting
-  changes, backend error paths); qmllint and shellcheck clean. Visual: the
-  History and Trash header lines sit flush with the tabs and cards, and
-  empty lists say what to do next.
-- **1.5.0**: Omarchy 4.5 (Omapager) support: history from the engine,
-  pictures saved while a toast is up, links, the sender's default action.
-- **1.4.0**: per-toast auto-hide; settings live only in the panel; every
-  action is checked and failures show in a footer; faster pruning.
-- **1.3.1**: omarchy-yoyo-ui v0.2.0; Empty trash confirms with a second click.
-- **1.3.0**: shared omarchy-yoyo-ui v0.1.0; theme colours fixed.
-- **1.2.6**: DND without flicker; Keep in History moves old cards to Trash.
+See [CHANGELOG.md](CHANGELOG.md) and the
+[Releases](https://github.com/Loafer19/omarchy-yet-another-notification-center/releases) page.
 
 ## Remove
 
