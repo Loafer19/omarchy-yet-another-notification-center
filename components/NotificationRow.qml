@@ -25,11 +25,16 @@ CursorSurface {
   property bool danger: true
   property bool copyEnabled: true
   property int edgeMargin: Style.space(6)
+  // History stacks: the run's size on its head row (0: not a head), and
+  // whether it is open.
+  property int stackCount: 0
+  property bool stackExpanded: false
 
   signal actionClicked()
   signal copyClicked()
   signal rowClicked()
   signal rowHovered()
+  signal stackClicked()
 
   readonly property string copyText: {
     var body = String(root.body || "").replace(/^\s+|\s+$/g, "")
@@ -167,13 +172,43 @@ CursorSurface {
         spacing: Style.space(8)
 
         Text {
-          width: parent.width - metaLabel.implicitWidth - Style.space(8)
+          width: parent.width - metaLabel.implicitWidth - (stackChip.visible ? stackChip.width + Style.space(8) : 0) - Style.space(8)
           elide: Text.ElideRight
           textFormat: Text.PlainText
           text: root.app !== "" ? root.app : "Notification"
           color: Theme.dim
           font.family: Theme.fontFamily
           font.pixelSize: Theme.caption
+        }
+
+        // "3 more" on a folded stack, "Fold" on an open one.
+        Rectangle {
+          id: stackChip
+          visible: root.stackCount > 1
+          width: visible ? stackLabel.implicitWidth + Style.space(10) : 0
+          height: stackLabel.implicitHeight + Style.space(2)
+          radius: height / 2
+          color: stackMouse.containsMouse ? Theme.hoverFill : Theme.buttonFill
+          z: 3
+
+          Text {
+            id: stackLabel
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: root.stackExpanded ? "Fold" : (root.stackCount - 1) + " more"
+            color: Theme.accent
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.caption
+          }
+
+          MouseArea {
+            id: stackMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onContainsMouseChanged: if (containsMouse) root.rowHovered()
+            onClicked: root.stackClicked()
+          }
         }
 
         Text {

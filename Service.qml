@@ -232,6 +232,23 @@ Item {
     root.run("dismiss", root.storeCommand(["dismiss", String(key)]), function() { root.load() })
   }
 
+  // Several rows at once (a History stack): one dismiss after another, then
+  // one reload.
+  function dismissMany(keys) {
+    var list = []
+    for (var i = 0; i < (keys || []).length; i++) if (Model.isSafeKey(keys[i])) list.push(String(keys[i]))
+    if (!list.length) return
+    var gone = {}
+    for (i = 0; i < list.length; i++) gone[list[i]] = true
+    entries = entries.filter(function(e) { return !gone[e.key] })
+    entriesReset()
+    var step = function(n) {
+      if (n >= list.length) { root.load(); return }
+      root.run("dismiss", root.storeCommand(["dismiss", list[n]]), function() { step(n + 1) })
+    }
+    step(0)
+  }
+
   function restore(key) {
     if (!Model.isSafeKey(key)) return
     root.run("restore", root.storeCommand(["restore", String(key)]), function() { root.load() })

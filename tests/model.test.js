@@ -56,7 +56,8 @@ eq("clampNamed rounds", M.clampNamed("displayLimit", 54.6), 55)
 eq("clampInt", [M.clampInt(5, 1, 3, 2), M.clampInt(-1, 0, 9, 4), M.clampInt(NaN, 0, 9, 4)], [3, 0, 4])
 eq("canonicalSound", ["", "inherit", "email", "bell", "x"].map(M.canonicalSound), ["", "inherit", "message-new-instant", "bell", "message-new-instant"])
 eq("cycle wraps both ways", [M.cycle(["a", "b", "c"], "c", 1), M.cycle(["a", "b", "c"], "a", -1), M.cycle(["a", "b"], "zz", 1)], ["a", "c", "b"])
-eq("optionsFor badge", M.optionsFor("badge").map(o => o.value), ["Dot", "Highlight", "Count", "None"])
+eq("optionsFor badge", M.optionsFor("badge").map(o => o.value), ["Dot", "Count", "Highlight", "None"])
+eq("optionsFor badge labels", M.optionsFor("badge").map(o => o.label), ["Dot", "Count", "Highlight the bell", "None"])
 eq("optionsFor appSound starts with Default", M.optionsFor("appSound")[0], { value: "inherit", label: "Default" })
 eq("soundLabel", [M.soundLabel("bell"), M.soundLabel("inherit"), M.soundLabel("odd")], ["Bell", "Default", "odd"])
 
@@ -99,7 +100,7 @@ eq("rowsFor newest first", M.rowsFor([entries[2], entries[0], entries[1]]).map(r
 const r0 = M.rowFor({ key: "k", timestamp: 5, trashedAt: 9 }, now)
 eq("rowFor defaults", [r0.app, r0.urgency, r0.trashedAt, typeof r0.time], ["", 1, 9, "string"])
 eq("settingRows general", M.settingRows(M.DEFAULTS, "general", []).map(r => r.key),
-  ["displayLimit", "keepDays", "trashDays", "maxItems", "clickAction", "showBody", "showPreview", "badge"])
+  ["displayLimit", "keepDays", "trashDays", "maxItems", "clickAction", "showBody", "showPreview", "groupByApp", "badge"])
 eq("settingRows sound", M.settingRows(M.DEFAULTS, "sound", []).map(r => r.key),
   ["soundEnabled", "soundCritical", "soundNormal", "soundLow", "muteSoundWhenDnd"])
 eq("settingRows apps", M.settingRows(cfg, "apps", [{ app: "Slack", count: 3 }, { app: "Mail" }]).map(r => [r.title, r.subtitle, r.currentValue]),
@@ -276,11 +277,31 @@ eq("left/right on tabs switches tab (clamped)", [plain(N.move(at("tabs", 0), 1, 
   [{ section: "tabs", index: 1, tab: "trash" }, { section: "tabs", index: 0, tab: "history" }])
 eq("left/right on chips applies the chip", plain(N.move(at("filters", 3), 1, 0, nav())), { section: "filters", index: 3, filter: "low" })
 eq("left/right on a settings row nudges it", plain(N.move(at("rows", 1), -1, 0, nav({ activeTab: "settings" }))), { section: "rows", index: 1, nudge: -1 })
-eq("left/right on a history row does nothing", plain(N.move(at("rows", 1), 1, 0, nav())), at("rows", 1))
 eq("no direction does nothing", plain(N.move(at("rows", 1), 0, 0, nav())), at("rows", 1))
 
 // --- settingNudge -------------------------------------------------------------
 const srow = (key, filter) => M.settingRows(M.DEFAULTS, filter || "general", []).filter(r => r.key === key)[0]
+eq("left/right on a history row steps its stack", [plain(N.move(at("rows", 2), 1, 0, nav({ activeTab: "history" }))), plain(N.move(at("rows", 2), -1, 0, nav({ activeTab: "history" })))],
+  [{ section: "rows", index: 2, stack: 1 }, { section: "rows", index: 2, stack: -1 }])
+
+// History stacks
+const sr = (key, app) => ({ key, app })
+const runs = [sr("k6", "Slack"), sr("k5", "Slack"), sr("k4", "Slack"), sr("k3", "Mail"), sr("k2", "Slack"), sr("k1", "")]
+const folded = M.stackRows(runs, true, {})
+eq("stacks: a run folds into its newest row", folded.map(r => r.key), ["k6", "k3", "k2", "k1"])
+eq("stacks: head carries count and keys", [folded[0].stackCount, folded[0].stackKeys, folded[0].stackRole, folded[0].stackExpanded], [3, ["k6", "k5", "k4"], "head", false])
+eq("stacks: lone rows are untouched", [folded[1].stackId, folded[2].stackId], [undefined, undefined])
+eq("stacks: rows without an app never stack", M.stackRows([sr("a", ""), sr("b", "")], true, {}).length, 2)
+eq("stacks: off leaves rows alone", M.stackRows(runs, false, {}).length, 6)
+const sid = folded[0].stackId
+const opened = M.stackRows(runs, true, M.setStackOpen({}, sid, true))
+eq("stacks: open shows the run", opened.map(r => r.key + ":" + (r.stackRole || "")), ["k6:head", "k5:member", "k4:member", "k3:", "k2:", "k1:"])
+eq("stacks: a new arrival keeps the stack id", M.stackRows([sr("k7", "Slack")].concat(runs), true, {})[0].stackId, sid)
+eq("stacks: head index of a member", M.stackHeadIndex(opened, 2), 0)
+eq("stacks: head index of a plain row", M.stackHeadIndex(opened, 4), 4)
+eq("stacks: setStackOpen closes", plain(M.setStackOpen({ [sid]: true, x: true }, sid, false)), { x: true })
+eq("stacks: rows stay unmutated", runs[0].stackId, undefined)
+
 eq("nudge: toggle flips", plain(M.settingNudge(srow("showBody"), { showBody: true }, 1)), { key: "showBody", value: false })
 const dl = srow("displayLimit")
 eq("nudge: step moves by step, clamped", [M.settingNudge(dl, { displayLimit: dl.min }, -1).value, M.settingNudge(dl, { displayLimit: dl.max }, 1).value, M.settingNudge(dl, { displayLimit: dl.min }, 1).value],

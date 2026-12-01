@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.7.0
+
+- History stacks: notifications in a row from one app fold into one card with a *N more* chip, the next card peeking out under it. Open a stack with the chip, Enter, **l** / Right, or by resting the pointer on it (450 ms); fold it with *Fold* or **h** / Left (the cursor goes back to its head). Rows of an open stack sit indented under the head. Stacks fold again when the panel closes and stay open when a new one from the same app arrives on top.
+- Trash on a folded stack (**x** or the row's trash button) moves the whole stack (`Service.dismissMany`, one `dismiss` after another, then one reload).
+- The History count still counts notifications, not cards.
+- New setting *Stack by app* (`groupByApp`, on by default) turns stacks off.
+- *Unread mark* lists Dot, Count, Highlight the bell and None (stored values unchanged; Dot stays the default). README documents all four on horizontal and vertical bars.
+- Previews show a folded stack and the new setting.
+- Tests: `Model.stackRows` / `stackHeadIndex` / `setStackOpen`, Left/Right on a History row, the new setting and badge labels.
+
 ## v1.6.0
 
 Omarchy 4.5 and 4.6: works without Omarchy's notification service. Since 4.5 only full-bar plugins may use it, so this bar widget got none (`firstPartyServiceFor` / `serviceFor` return null); the plugin fell back to guessing, showed Do Not Disturb from the 4.0 file and saved no pictures. Found on Omarchy 4.6 (the watcher ran as `watch auto`).

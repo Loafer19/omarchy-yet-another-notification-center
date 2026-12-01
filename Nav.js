@@ -6,8 +6,9 @@
 // tabs/chips are [{ key, label }], filterKey is the active chip's key and
 // count the number of rows in the active list.
 // A step returns { section, index } plus, when the step also does
-// something, tab (switch to this tab), filter (apply this chip key) or
-// nudge (change the setting under the cursor by this much). The panel sets
+// something, tab (switch to this tab), filter (apply this chip key),
+// nudge (change the setting under the cursor by this much) or stack (History:
+// +1 opens the stack under the cursor, -1 folds it). The panel sets
 // section and index first, then tab or filter, then nudges.
 
 function indexOfKey(chips, key) {
@@ -72,6 +73,8 @@ function moveHorizontal(cur, dx, ctx) {
   }
   if (cur.section === "rows" && ctx.activeTab === "settings")
     return { section: cur.section, index: cur.index, nudge: dx }
+  if (cur.section === "rows" && ctx.activeTab === "history")
+    return { section: cur.section, index: cur.index, stack: dx }
   return cur
 }
 

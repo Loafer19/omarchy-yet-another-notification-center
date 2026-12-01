@@ -98,12 +98,23 @@ Click the bell to open the panel; right-click it to toggle Do Not Disturb.
 | Key | Does |
 | --- | --- |
 | **Tab** | next tab |
-| **h** / **l** | previous / next chip (on a Settings row: change its value) |
+| **h** / **l** | previous / next chip (on a Settings row: change its value; on a History stack: fold / open it) |
 | **j** / **k** | next / previous row |
-| **Enter** | open the row, restore it (Trash) or change the setting |
-| **x** | move to Trash (History) or delete for good (Trash) |
+| **Enter** | open the row (a folded stack: open the stack), restore it (Trash) or change the setting |
+| **x** | move to Trash (History; a folded stack goes as a whole) or delete for good (Trash) |
 | **/** | search History |
 | **Esc** | end the search, cancel Empty trash, or close |
+
+**Stacks.** Notifications that arrive one after another from the same app
+fold into one card in History, with a *N more* chip. Open a stack with the
+chip, Enter, **l**, or by resting the pointer on it; fold it with *Fold* or
+**h**. Stacks fold again when the panel closes. Turn them off with *Stack by
+app* in Settings.
+
+**Unread mark.** *Unread mark* in Settings picks what the bell shows while
+something is unread: a dot (default), the count, the bell highlighted, or
+nothing. All four work on horizontal and vertical bars (on a vertical bar the
+count stops at 9+).
 
 Move the bell to another bar section:
 

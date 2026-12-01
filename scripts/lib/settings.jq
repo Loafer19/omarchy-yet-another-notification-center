@@ -38,5 +38,6 @@ def sounds(obj):
     badge: (val("badge") | tostring | pick_enum("badge")),
     clickAction: (val("clickAction") | tostring | pick_enum("clickAction")),
     showBody: as_bool("showBody"),
-    showPreview: as_bool("showPreview")
+    showPreview: as_bool("showPreview"),
+    groupByApp: as_bool("groupByApp")
   }

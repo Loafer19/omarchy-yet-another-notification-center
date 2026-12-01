@@ -139,7 +139,12 @@ Panel {
     function onActionFailed(action, message) { statusFooter.flash(message, "error") }
   }
 
-  readonly property var historyView: Model.visibleEntries(entries, filter, historyFilter)
+  // History stacks (Model.stackRows) the user opened: { stackId: true }.
+  // Folded again when the panel closes.
+  property var openStacks: ({})
+  readonly property bool stacking: root.cfg.groupByApp !== false
+  readonly property var historyMatches: Model.visibleEntries(entries, filter, historyFilter)
+  readonly property var historyView: Model.stackRows(root.historyMatches, root.stacking, root.openStacks)
   readonly property var trashView: Model.rowsFor(trashEntries)
   readonly property var settingsView: Model.settingRows(cfg, settingsFilter, store && store.apps ? store.apps : [], store ? store.engine : "")
 
@@ -221,6 +226,72 @@ Panel {
     if (to.tab !== undefined) root.activeTab = to.tab
     if (to.filter !== undefined) root.applyFilterKey(to.filter)
     if (to.nudge) root.nudgeSetting(to.nudge)
+    if (to.stack) root.stackStep(to.stack)
+  }
+
+  // --- History stacks ---------------------------------------------------------
+  function setStackOpen(id, on) { root.openStacks = Model.setStackOpen(root.openStacks, id, on) }
+
+  // Right opens the stack under the cursor, Left folds it (cursor to its head).
+  function stackStep(direction) {
+    var row = root.historyView[root.selectedIndex]
+    if (!row || !row.stackId) return
+    if (direction > 0 && !row.stackExpanded) root.setStackOpen(row.stackId, true)
+    else if (direction < 0 && row.stackExpanded) {
+      const head = Model.stackHeadIndex(root.historyView, root.selectedIndex)
+      root.setStackOpen(row.stackId, false)
+      root.selectedIndex = head
+    }
+  }
+
+  function toggleStack(index, row) {
+    if (!row || !row.stackId) return
+    if (row.stackExpanded) {
+      const head = Model.stackHeadIndex(root.historyView, index)
+      root.setStackOpen(row.stackId, false)
+      root.setRowCursor(head)
+      return
+    }
+    root.setStackOpen(row.stackId, true)
+    root.setRowCursor(index)
+  }
+
+  // A folded stack opens; any other row opens as before.
+  function openHistoryRow(index, row) {
+    if (row && row.stackId && !row.stackExpanded) {
+      root.toggleStack(index, row)
+      return
+    }
+    opener.activateAt(historyList, index, row)
+  }
+
+  // Trash on a folded stack moves the whole run.
+  function trashHistoryRow(row) {
+    if (!store || !row) return
+    if (row.stackId && !row.stackExpanded && row.stackKeys && row.stackKeys.length > 1) store.dismissMany(row.stackKeys)
+    else store.dismiss(row.key)
+  }
+
+  // Resting the pointer on a folded stack opens it.
+  property string hoverStackId: ""
+  Timer {
+    id: stackHover
+    interval: 450
+    onTriggered: {
+      var row = root.historyView[root.selectedIndex]
+      if (row && row.stackId === root.hoverStackId && !row.stackExpanded) root.setStackOpen(row.stackId, true)
+    }
+  }
+  function noteHistoryHover(index) {
+    root.setRowCursor(index)
+    var row = root.historyView[index]
+    if (row && row.stackId && !row.stackExpanded) {
+      root.hoverStackId = row.stackId
+      stackHover.restart()
+    } else {
+      root.hoverStackId = ""
+      stackHover.stop()
+    }
   }
 
   function nudgeSetting(delta) {
@@ -246,7 +317,7 @@ Panel {
       return
     }
     if (root.activeTab === "history" && selectedIndex >= 0 && selectedIndex < historyView.length)
-      opener.activateAt(historyList, selectedIndex, historyView[selectedIndex])
+      root.openHistoryRow(selectedIndex, historyView[selectedIndex])
     else if (root.activeTab === "trash" && selectedIndex >= 0 && selectedIndex < trashView.length)
       root.restoreRow(trashView[selectedIndex])
     else if (root.activeTab === "settings")
@@ -255,7 +326,7 @@ Panel {
 
   function deleteSelected() {
     if (root.activeTab === "history" && selectedIndex >= 0 && selectedIndex < historyView.length)
-      root.dismissRow(historyView[selectedIndex])
+      root.trashHistoryRow(historyView[selectedIndex])
     else if (root.activeTab === "trash" && selectedIndex >= 0 && selectedIndex < trashView.length)
       root.purgeRow(trashView[selectedIndex])
   }
@@ -290,6 +361,8 @@ Panel {
 
   onOpenedChanged: {
     if (!opened) {
+      root.openStacks = ({})
+      stackHover.stop()
       searching = false
       filter = ""
       search.text = ""
@@ -359,7 +432,7 @@ Panel {
         Yanc.HistoryBar {
           width: parent.width
           visible: root.activeTab === "history"
-          count: root.historyView.length
+          count: root.historyMatches.length
           searching: root.filter !== ""
           dnd: root.dnd
           autoHide: root.autoHideOn
@@ -423,10 +496,11 @@ Panel {
           danger: true
           edgeMargin: root.edgeMargin
           cursorIndex: root.rowCursor("history")
-          onRowHovered: function(index) { root.setRowCursor(index) }
-          onRowClicked: function(index, row) { opener.activateAt(historyList, index, row) }
+          onRowHovered: function(index) { root.noteHistoryHover(index) }
+          onRowClicked: function(index, row) { root.openHistoryRow(index, row) }
+          onStackClicked: function(index, row) { root.toggleStack(index, row) }
           onCopyClicked: function(index, row) { opener.copyRow(historyList, index, row) }
-          onActionClicked: function(row) { root.dismissRow(row) }
+          onActionClicked: function(row) { root.trashHistoryRow(row) }
         }
 
         BodyEmpty {

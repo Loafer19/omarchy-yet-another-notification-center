@@ -71,7 +71,7 @@ function mergeSettings(raw) {
       out[key] = clampNamed(key, raw[key])
     } else if (ENUMS[key]) {
       out[key] = pickEnum(key, raw[key], DEFAULTS[key])
-    } else if (key === "soundEnabled" || key === "muteSoundWhenDnd" || key === "showBody" || key === "showPreview") {
+    } else if (key === "soundEnabled" || key === "muteSoundWhenDnd" || key === "showBody" || key === "showPreview" || key === "groupByApp") {
       out[key] = typeof raw[key] === "boolean" ? raw[key] : DEFAULTS[key]
     } else {
       out[key] = raw[key]
@@ -279,12 +279,17 @@ function soundLabel(id) {
   return SOUND_LABELS[key] || key
 }
 
+// Labels where a stored value reads badly in the picker.
+var OPTION_LABELS = {
+  "badge": { "Highlight": "Highlight the bell" }
+}
+
 function optionsFor(set) {
   var list = enumList(set)
   var i
   if (list.length) {
     var opts = []
-    for (i = 0; i < list.length; i++) opts.push({ value: list[i], label: list[i] })
+    for (i = 0; i < list.length; i++) opts.push({ value: list[i], label: (OPTION_LABELS[set] && OPTION_LABELS[set][list[i]]) || list[i] })
     return opts
   }
   var sounds = []
@@ -315,6 +320,63 @@ function visibleEntries(entries, needle, urgencyFilter) {
       out.push(rowFor(list[i], 0))
   }
   return newestFirst(out)
+}
+
+// History stacks: a run of two or more rows in a row from one app (rows are
+// newest first) folds into its newest row, which gets stackId, stackCount
+// and stackKeys (every key in the run); expanded ({ stackId: true }) shows
+// the run again, its newest row marked stackRole "head" and the rest
+// "member". stackId is the app plus the run's oldest key, so a new arrival
+// on top keeps the stack open. on false: rows unchanged.
+function stackRows(rows, on, expanded) {
+  var list = rows || []
+  if (!on) return list
+  var open = expanded || {}
+  var out = []
+  var i = 0
+  while (i < list.length) {
+    var app = String(list[i].app || "")
+    var j = i + 1
+    if (app !== "") while (j < list.length && String(list[j].app || "") === app) j++
+    if (j - i < 2) {
+      out.push(list[i])
+      i = j
+      continue
+    }
+    var keys = []
+    for (var k = i; k < j; k++) keys.push(String(list[k].key))
+    var id = app + "\u001f" + keys[keys.length - 1]
+    var isOpen = open[id] === true
+    for (k = i; k < (isOpen ? j : i + 1); k++) {
+      var row = Object.assign({}, list[k])
+      row.stackId = id
+      row.stackCount = keys.length
+      row.stackKeys = keys
+      row.stackRole = k === i ? "head" : "member"
+      row.stackExpanded = isOpen
+      out.push(row)
+    }
+    i = j
+  }
+  return out
+}
+
+// expanded with stackId opened (on) or closed; a new object.
+function setStackOpen(expanded, id, on) {
+  var next = {}
+  var cur = expanded || {}
+  for (var k in cur) if (cur[k] === true && k !== id) next[k] = true
+  if (on && id) next[id] = true
+  return next
+}
+
+// The index of the head of row index's stack in rows, else index.
+function stackHeadIndex(rows, index) {
+  var row = rows && rows[index]
+  if (!row || !row.stackId) return index
+  for (var i = index; i >= 0; i--)
+    if (rows[i].stackId === row.stackId && rows[i].stackRole === "head") return i
+  return index
 }
 
 function rowsFor(entries) {
@@ -387,6 +449,7 @@ function settingRows(cfg, filter, apps, engine) {
   add({ key: "showPreview", kind: "toggle", title: "Show pictures",
         subtitle: "Off stops keeping copies of new ones",
         checked: !!c.showPreview })
+  add({ key: "groupByApp", kind: "toggle", title: "Stack by app", subtitle: "Runs from one app fold into one card", checked: c.groupByApp !== false })
   add({ key: "badge", kind: "enum", title: "Unread mark", subtitle: "On the bar bell", optionSet: "badge", currentValue: String(c.badge || DEFAULTS.badge) })
   return rows
 }

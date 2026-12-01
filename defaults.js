@@ -17,7 +17,8 @@ var CONFIG = {
     "badge": "Dot",
     "clickAction": "Auto",
     "showBody": true,
-    "showPreview": true
+    "showPreview": true,
+    "groupByApp": true
   },
   "sounds": [
     { "id": "mute", "label": "Mute" },
@@ -44,7 +45,7 @@ var CONFIG = {
     "autoHideMs": { "min": 0, "max": 30000, "step": 1000, "fallback": 0 }
   },
   "enums": {
-    "badge": ["Dot", "Highlight", "Count", "None"],
+    "badge": ["Dot", "Count", "Highlight", "None"],
     "clickAction": ["Auto", "Focus the app", "Nothing"]
   }
 }
