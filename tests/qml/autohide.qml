@@ -1,10 +1,12 @@
-// Live auto-hide harness: the real Service.qml against a fake Omarchy
-// notification service (popupModel + expirePopup/dismissPopup). Events come
-// from AH_EVENTS ("ms:verb:arg[:arg]" separated by ";"); every toast that
-// leaves is printed as "HIDE <id> <ms> <expire|dismiss>". Run by
-// tests/autohide.sh, never against the real notification daemon.
+// Live auto-hide harness: the real Service.qml against a fake Omapager
+// (Omarchy 4.5+): the toasts on screen are written to live.json as Omapager
+// does, and the fake `omarchy-shell` on PATH (tests/autohide.sh) logs every
+// CLI call to $AH_DIR/calls, which this reads back. Events come from
+// AH_EVENTS ("ms:verb:arg[:arg]" separated by ";"); every toast that leaves
+// is printed as "HIDE <id> <ms> dismiss". Never touches the real daemon.
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import "nc" as N
 
 ShellRoot {
@@ -12,58 +14,62 @@ ShellRoot {
   property double t0: 0
   property var events: []
   property int next: 0
-  property int seq: 0
+  property var live: []
+  property int handled: 0
+  readonly property string dir: String(Quickshell.env("AH_DIR"))
 
   function now() { return Math.round(Date.now() - h.t0) }
   function find(id) {
-    for (var i = 0; i < fake.popupModel.count; i++)
-      if (fake.popupModel.get(i).tid === id) return i
+    for (var i = 0; i < h.live.length; i++) if (h.live[i].key === id) return i
     return -1
   }
-  function row(id, summary, urgency) {
-    h.seq++
-    return { tid: id, originalId: h.seq, timestamp: Date.now(), app: "Test", summary: summary,
-             body: "", image: "", urgency: urgency, expireTimeout: 0 }
+  function save() { liveOut.setText(JSON.stringify(h.live)) }
+  function put(id, urgency) {
+    var rows = h.live.slice(), i = find(id)
+    var row = { key: id, originalId: 1, app: "Test", summary: id, body: "", urgency: urgency, ts: Date.now() / 1000 }
+    if (i >= 0) rows[i] = row
+    else rows.push(row)
+    h.live = rows
+    h.save()
   }
 
-  QtObject {
-    id: fake
-    property ListModel popupModel: ListModel {}
-    function leave(i, how) {
-      if (i < 0 || i >= popupModel.count) return
-      console.log("HIDE " + popupModel.get(i).tid + " " + h.now() + " " + how)
-      popupModel.remove(i)
+  FileView { id: liveOut; path: h.dir + "/src/live.json"; atomicWrites: true; printErrors: false }
+  FileView { id: expandedOut; path: h.dir + "/expanded"; atomicWrites: true; printErrors: false }
+
+  FileView {
+    id: calls
+    path: h.dir + "/calls"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: calls.reload()
+    onLoaded: {
+      var lines = String(calls.text()).split("\n").filter(function(s) { return s.length > 0 })
+      for (; h.handled < lines.length; h.handled++) {
+        if (lines[h.handled].indexOf("dismissAll") !== 0) continue
+        for (var i = 0; i < h.live.length; i++) console.log("HIDE " + h.live[i].key + " " + h.now() + " dismiss")
+        h.live = []
+        h.save()
+      }
     }
-    function expirePopup(i) { leave(i, "expire") }
-    function dismissPopup(i) { leave(i, "dismiss") }
-    function clearPopups() { while (popupModel.count > 0) dismissPopup(0) }
-    function setDoNotDisturb(v) {}
   }
 
-  QtObject {
-    id: fakeShell
-    function serviceFor(name) { return name === "omarchy.notifications" ? fake : null }
-  }
-
-  N.Service { id: svc; shell: fakeShell }
+  N.Service { id: svc; shell: null }
 
   function step() {
     var t = h.now()
     while (h.next < h.events.length && h.events[h.next].t <= t) {
       var e = h.events[h.next++]
       var i
-      if (e.verb === "add") fake.popupModel.insert(0, row(e.a, e.a, Number(e.b || 1)))
-      else if (e.verb === "edit") { i = find(e.a); if (i >= 0) fake.popupModel.setProperty(i, "summary", e.b || "edited") }
-      else if (e.verb === "replace") {
-        // Omarchy: removePopupsByOriginalId + insert(0) in one callLater.
-        i = find(e.a); if (i >= 0) fake.popupModel.remove(i)
-        fake.popupModel.insert(0, row(e.a, e.b || "replaced", 1))
+      if (e.verb === "add" || e.verb === "update") h.put(e.a, Number(e.b || 1))
+      else if (e.verb === "gone") {     // Omapager's own expiry
+        i = find(e.a)
+        if (i >= 0) { var rows = h.live.slice(); rows.splice(i, 1); h.live = rows; h.save() }
       }
-      else if (e.verb === "gone") { i = find(e.a); if (i >= 0) fake.popupModel.remove(i) }  // Omarchy's own expiry
+      else if (e.verb === "expand") expandedOut.setText(e.a === "on" ? "true" : "false")
       else if (e.verb === "set") svc.setSetting("autoHideMs", Number(e.a))
       else if (e.verb === "end") {
         var left = []
-        for (i = 0; i < fake.popupModel.count; i++) left.push(fake.popupModel.get(i).tid)
+        for (i = 0; i < h.live.length; i++) left.push(h.live[i].key)
         console.log("END " + t + " left=" + left.join(","))
         Qt.quit()
       }
@@ -73,10 +79,10 @@ ShellRoot {
   Timer { id: ticker; interval: 5; repeat: true; onTriggered: h.step() }
 
   Timer {
-    // Give the service time to read settings.json, then start the clock.
-    interval: 1500; running: true
+    // Give the service time to read settings.json and the engine, then start.
+    interval: 2000; running: true
     onTriggered: {
-      console.log("CFG autoHideMs=" + svc.cfg.autoHideMs)
+      console.log("CFG autoHideMs=" + svc.cfg.autoHideMs + " engine=" + svc.engine)
       var spec = String(Quickshell.env("AH_EVENTS") || "")
       h.events = spec.split(";").filter(function(s) { return s.length > 0 }).map(function(s) {
         var p = s.split(":")

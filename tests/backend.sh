@@ -299,7 +299,7 @@ expect "oldest first (history reversed, then live)" "$(jq -r .key "$a" | paste -
 expect "ts (s) -> timestamp (ms)" "$(jq -r 'select(.key == "nmvp1dn8xb") | .timestamp' "$a")" 1793005833201
 expect "fields as the 4.0 path writes them" "$(jq -c 'select(.key == "nmvp10elc9")' "$a")" \
   "$(jq -nc --arg g "$(jq -r '.[] | select(.key == "nmvp10elc9") | .glyph' "$fx/history.json")" \
-    '{key:"nmvp10elc9",app:"omarchy-action",appIcon:"battery-caution",summary:"Fixture summary 5",body:"Fixture body 5",image:"",preview:"",file:"",glyph:$g,urgency:1,timestamp:1793005215456}')"
+    '{key:"nmvp10elc9",app:"omarchy-action",appIcon:"battery-caution",summary:"Fixture summary 5",body:"Fixture body 5",image:"",preview:"",file:"",glyph:$g,urgency:1,oid:9,timestamp:1793005215456}')"
 expect "urgencies kept (low / critical)" "$(jq -r 'select(.key == "nmvp2hef8e" or .key == "nmvo4b91g11") | .urgency' "$a" | paste -sd' ')" "2 0"
 expect "a screenshot's click command gives a preview, as on 4.0" \
   "$(jq -r 'select(.key == "nmvp0h2bc5") | .preview' "$a")" "file://$o/store/images/nmvp0h2bc5-preview.png"

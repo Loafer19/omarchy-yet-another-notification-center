@@ -1,8 +1,20 @@
 # Changelog
 
-## Unreleased
+## v1.6.0
 
-Changed:
+Omarchy 4.5 and 4.6: works without Omarchy's notification service. Since 4.5 only full-bar plugins may use it, so this bar widget got none (`firstPartyServiceFor` / `serviceFor` return null); the plugin fell back to guessing, showed Do Not Disturb from the 4.0 file and saved no pictures. Found on Omarchy 4.6 (the watcher ran as `watch auto`).
+
+- Engine picked from the files Omarchy writes (`backend.sh engine`), looked at again every 15 s while they say 4.0.
+- Do Not Disturb shows what `notifications/quiet.json` says and is switched with `omarchy-shell notifications setDnd`.
+- Auto-hide reads the toasts from `live.json`, gives each its own clock and dismisses the stack (`dismissAll`) once all ran out; it waits while the stack is expanded. It never closes one toast on its own: the CLI picks toasts by their text, which would put notification text on a command line.
+- Pictures are saved off the session bus: `backend.sh bus` runs `dbus-monitor` on Notify calls, turns inline image data into a PNG (`magick`) or copies the image file, and hands it to the archived row by its notification id (new `oid` field). Only pictures are written. Needs `dbus-monitor`; off with *Show pictures*.
+- Clicking the row of the newest toast still on screen clicks the toast (`invokeLast`). The sender's other buttons are no longer offered.
+- Vertical bars: the badge sits by the bell and the count stops at 9+.
+- Clears the marketplace check `third-party-service-restricted`; the bar widget mentions vertical bars, so `bar-widget-no-vertical-support` is gone too.
+- Removed: the service lookups, the in-panel picture capture (`LiveToasts`, the bar's capture host) and the 4.0 `popupModel` path, which a bar widget cannot reach either.
+- Tests: `tests/autohide.sh` and `tests/omapager.sh` run against fake Omapager files and a fake `omarchy-shell`; `tests/capture.sh` checks the bus helper on a private D-Bus, including a padded RGB picture.
+
+Also:
 
 - The changelog moved here from the README (full notes per version, as on the Releases page).
 - Releases are cut automatically from the version in `manifest.json` and this file (`.github/workflows/release.yml`); see the README.

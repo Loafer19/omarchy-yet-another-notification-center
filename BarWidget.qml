@@ -70,21 +70,21 @@ BarWidget {
     }
   }
 
-  // Omarchy 4.5: where the service draws a live toast's picture to save it
-  // (Service.captureHost needs an item in a shown window). 0x0 and clipped,
-  // so nothing of it ever shows.
-  Item { id: captureHost; width: 0; height: 0; clip: true }
-  readonly property var storeRef: panelItem && panelItem.store ? panelItem.store : null
-  onStoreRefChanged: if (storeRef && storeRef.captureHost !== undefined && !storeRef.captureHost) storeRef.captureHost = captureHost
-  Component.onDestruction: if (storeRef && storeRef.captureHost === captureHost) storeRef.captureHost = null
+  // A bar on the left or right edge: the button is as wide as the bar, so
+  // the badges sit by the glyph instead of the button's corner, and the
+  // count stops at 9+ to fit.
+  readonly property bool verticalBar: root.bar ? root.bar.vertical === true : false // qmllint disable missing-property
+  readonly property real glyphOffset: Style.space(7)
   readonly property bool dnd: panelItem && panelItem.dnd ? true : false
   readonly property int unread: panelItem && panelItem.unread ? panelItem.unread : 0
   readonly property string badge: panelItem && panelItem.badge ? panelItem.badge : "Dot"
 
   Rectangle {
     visible: root.badge === "Dot" && root.unread > 0
-    anchors.right: button.right
+    anchors.right: root.verticalBar ? undefined : button.right
     anchors.rightMargin: Style.space(3)
+    anchors.horizontalCenter: root.verticalBar ? button.horizontalCenter : undefined
+    anchors.horizontalCenterOffset: root.glyphOffset
     anchors.top: button.top
     anchors.topMargin: Style.space(5)
     width: Style.space(6)
@@ -95,8 +95,10 @@ BarWidget {
 
   Rectangle {
     visible: root.badge === "Count" && root.unread > 0
-    anchors.right: button.right
+    anchors.right: root.verticalBar ? undefined : button.right
     anchors.rightMargin: Style.space(1)
+    anchors.horizontalCenter: root.verticalBar ? button.horizontalCenter : undefined
+    anchors.horizontalCenterOffset: root.glyphOffset
     anchors.top: button.top
     anchors.topMargin: Style.space(3)
     width: Math.max(countText.implicitWidth + Style.space(6), Style.space(12))
@@ -107,7 +109,7 @@ BarWidget {
     Text {
       id: countText
       anchors.centerIn: parent
-      text: root.unread > 99 ? "99+" : String(root.unread)
+      text: root.unread > (root.verticalBar ? 9 : 99) ? (root.verticalBar ? "9+" : "99+") : String(root.unread)
       font.family: root.bar ? root.bar.fontFamily : Style.font.family // qmllint disable missing-property
       font.pixelSize: Math.max(8, Theme.caption - Style.space(3))
       font.bold: true

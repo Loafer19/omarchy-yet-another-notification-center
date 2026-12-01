@@ -47,10 +47,10 @@ Item {
       opener.openPicture(list, index, who, openPath)
       return
     }
-    // Omarchy 4.5, toast still up: what clicking the toast does for the
-    // sender (its "default" D-Bus action), which closes it like a click would.
+    // Omarchy 4.5+, the newest toast still up: click it, as the pointer
+    // would (its command or the sender's default action), which closes it.
     var s = opener.store
-    if (action === "Auto" && s && typeof s.invokeLive === "function" && s.invokeLive(row.key, "default")) {
+    if (action === "Auto" && s && typeof s.invokeLive === "function" && s.invokeLive(row.key)) {
       opener.closeRequested()
       return
     }

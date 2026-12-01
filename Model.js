@@ -171,68 +171,10 @@ function safeLink(value) {
   return s
 }
 
-// --- Omarchy 4.5: pictures of live toasts -----------------------------------
-// history.json keeps no pictures, so the panel draws a toast's picture once
-// while the toast is up and saves it (backend.sh capture). Omapager's
-// Security.localImagePath, ported: the image-path hint as Quickshell hands it
-// over (image://icon//path) or a file:// URL, one spelling per file, never
-// kernel interfaces or other services' runtime state.
-function localImagePath(raw) {
-  var text = typeof raw === "string" && raw.length <= 3072 ? raw : ""
-  if (text.indexOf("image://icon/") === 0) text = text.slice("image://icon/".length)
-  if (/^file:\/\//i.test(text)) {
-    if (!/^file:\/\/\//i.test(text) || /[?#]/.test(text)) return ""
-    try { text = decodeURIComponent(text.slice("file://".length)) } catch (e) { return "" }
-  }
-  if (!text || text.length > 1024 || text.charAt(0) !== "/" || /[\x00-\x1f\x7f-\x9f]/.test(text)) return ""
-  var parts = text.slice(1).split("/")
-  for (var i = 0; i < parts.length; i++)
-    if (parts[i] === "" || parts[i] === "." || parts[i] === "..") return ""
-  if (/^\/(?:proc|sys|dev)(?:\/|$)/.test(text)) return ""
-  if (/^\/(?:var\/)?run(?:\/|$)/.test(text) && !/^\/run\/user\/[0-9]+\/./.test(text)) return ""
-  return text
-}
-
-// What to draw for a live notification's picture: Quickshell's in-process
-// image (inline image-data, valid only while the toast exists) or a local
-// file. A themed icon name (image://icon/name) is no picture. "" = nothing.
-function captureSource(image) {
-  var s = String(image || "")
-  if (/^image:\/\/qsimage\/[0-9]+\/[0-9]+$/.test(s)) return s
-  if (s.indexOf("image://icon/") === 0 && !/^image:\/\/icon\/(?:\/|file:)/i.test(s)) return ""
-  var p = localImagePath(s)
-  return p ? "file://" + p.split("/").map(encodeURIComponent).join("/") : ""
-}
-
-// Pixel size to save a w x h picture at: never upscaled, longest side <= max.
-function fitSize(w, h, max) {
-  w = Number(w) || 0; h = Number(h) || 0; max = Number(max) || 512
-  if (w <= 0 || h <= 0) return { width: 0, height: 0 }
-  var k = Math.min(1, max / Math.max(w, h))
-  return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) }
-}
-
+// --- Omarchy 4.5+ ------------------------------------------------------------
 // Omapager's placeholder for a secret-bearing notification (Store.redacted).
 function isRedacted(row) {
   return !!row && row.summary === "Verification notification" && (row.body === "[redacted]" || row.bodyLine === "[redacted]")
-}
-
-// The persisted row for key in liveEntries / historyEntries, or null.
-function engineRow(key, live, history) {
-  var lists = [live || [], history || []]
-  for (var l = 0; l < lists.length; l++)
-    for (var i = 0; i < lists[l].length; i++)
-      if (lists[l][i] && String(lists[l][i].key) === String(key)) return lists[l][i]
-  return null
-}
-
-// Whether a captured picture for key may be saved: its row is known and is
-// not a redacted placeholder. "wait" while the engine has not stored it yet.
-function captureVerdict(key, live, history) {
-  if (!isSafeKey(key)) return "drop"
-  var row = engineRow(key, live, history)
-  if (!row) return "wait"
-  return isRedacted(row) ? "drop" : "save"
 }
 
 // Replace the entry with line's key (a JSON line from backend.sh capture) in
@@ -250,27 +192,6 @@ function patchLine(entries, line) {
     }
   }
   return null
-}
-
-// A sender's D-Bus action is only there while its notification is: the
-// live notification object's actions, as { id, text }.
-function liveActions(ref) {
-  var out = []
-  if (!ref || !ref.actions) return out
-  var n = Math.min(Number(ref.actions.length) || 0, 8)
-  for (var i = 0; i < n; i++) {
-    var a = ref.actions[i]
-    var id = String((a && a.identifier) || "")
-    if (!id || id.length > 128) continue
-    out.push({ id: id, text: String((a && a.text) || id).slice(0, 64) })
-  }
-  return out
-}
-
-function hasLiveAction(ref, id) {
-  var list = liveActions(ref)
-  for (var i = 0; i < list.length; i++) if (list[i].id === id) return true
-  return false
 }
 
 function themedIconName(value) {
@@ -486,6 +407,7 @@ var ACTION_LABELS = {
   "play-sound": "Couldn't play the sound",
   "dnd": "Couldn't change Do Not Disturb",
   "dismiss-toasts": "Couldn't hide the toasts",
+  "probe-toasts": "Couldn't check the toasts",
   "load": "Couldn't read the archive",
   "copy": "Couldn't copy",
   "open": "Couldn't open",
@@ -564,26 +486,29 @@ function absorbLine(entries, line, limit) {
   return { entries: next, entry: entry }
 }
 
-// Auto-hide works per toast, like Omarchy's own countdown: each toast goes
-// `ms` after it first appeared, and a toast whose content changed (a
-// replaces_id update or an in-place edit) counts as new, so its clock starts
-// over. toastKey is that identity.
-function toastKey(row) {
-  if (!row) return ""
-  var parts = [row.originalId, row.timestamp, row.summary, row.body, row.image]
-  for (var i = 0; i < parts.length; i++)
-    parts[i] = (parts[i] === undefined || parts[i] === null) ? "" : String(parts[i])
-  return parts.join("\u001f")
+// Omarchy 4.5+ (Omapager) writes the toasts on screen to live.json: an array
+// of rows, oldest first, each with a stable key and ts (arrival in seconds,
+// renewed by an update). Returns the rows with a safe key (at most 64), []
+// for anything else.
+function liveRows(text) {
+  var data = null
+  try { data = JSON.parse(String(text || "[]")) } catch (e) { return [] }
+  if (!Array.isArray(data)) return []
+  var out = []
+  for (var i = 0; i < data.length && out.length < 64; i++) {
+    var row = data[i]
+    if (row && typeof row === "object" && isSafeKey(row.key)) out.push(row)
+  }
+  return out
 }
 
-// Omarchy 4.5's notification service (Omapager) keeps its toasts private and
-// publishes them as liveEntries (persisted rows, each with a stable key and
-// ts, the arrival time in seconds, which an update renews). 4.0.x has
-// popupModel instead. "" = no service (yet).
-function engineOf(service) {
-  if (!service) return ""
-  if (service.liveEntries !== undefined && service.historyEntries !== undefined) return "omapager"
-  return "legacy"
+// The engine `backend.sh engine` reported ("legacy" or "omapager"); "" when
+// the line is not an answer.
+function engineFromLine(text) {
+  var data = null
+  try { data = JSON.parse(String(text || "")) } catch (e) { return "" }
+  if (!data || data.ok !== true) return ""
+  return data.engine === "omapager" || data.engine === "legacy" ? data.engine : ""
 }
 
 // On 4.5 a toast is its key plus its arrival time, so an update is new.
@@ -603,7 +528,7 @@ function liveToasts(entries) {
   return out
 }
 
-// keys: toastKey of each on-screen toast, in model order. firstSeen: key ->
+// keys: the id of each on-screen toast (liveToastKey), in order. firstSeen: key ->
 // ms it was first seen (from the previous call). Returns the new firstSeen
 // (only toasts still on screen), the indexes to expire now (high to low, so
 // removing one keeps the others valid) and ms until the next deadline (-1:

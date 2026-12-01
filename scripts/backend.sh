@@ -7,8 +7,8 @@
 #            notifications/ (on screen) and notifications/history/
 #   omapager (Omarchy 4.5)   notifications/live.json (on screen, oldest first)
 #            and notifications/history.json (closed, newest first)
-#            Those files keep no pictures, so the panel saves a toast's
-#            picture while it is on screen (captures/KEY.png, see capture).
+#            Those files keep no pictures, so `bus` saves them off the
+#            session bus (captures/bus/, see lib/bus.sh).
 
 set -uo pipefail
 umask 077
@@ -27,6 +27,8 @@ command -v jq >/dev/null 2>&1 || die "jq is not installed"
 . "$lib/legacy.sh"
 # shellcheck source=lib/omapager.sh
 . "$lib/omapager.sh"
+# shellcheck source=lib/bus.sh
+. "$lib/bus.sh"
 # shellcheck source=lib/store.sh
 . "$lib/store.sh"
 # shellcheck source=lib/watch.sh
@@ -42,6 +44,8 @@ case ${1:-} in
   sync) shift; set_engine "${1:-legacy}"; quiet=1; cmd_sync; printf '{"ok":true,"synced":true}\n' ;;
   watch) shift; cmd_watch "${1:-legacy}" ;;
   capture) shift; cmd_capture "${1:-}" ;;
+  bus) shift; cmd_bus ;;
+  engine) shift; set_engine auto; printf '{"ok":true,"engine":"%s"}\n' "$engine" ;;
   list) shift; cmd_list "${1:-200}" ;;
   trash-list) shift; cmd_trash_list "${1:-200}" ;;
   dismiss) shift; cmd_dismiss "${1:-}" ;;
@@ -65,6 +69,8 @@ yoyo.notification-center store
   sync [ENGINE]      catch up, then prune
                      ENGINE: legacy (4.0, default), omapager (4.5), auto
   capture KEY        omapager: file captures/KEY.png as KEY's picture
+  bus                omapager: save notification pictures off the session bus
+  engine             which layout the files say: legacy or omapager
   list [LIMIT]       history, newest first
   trash-list [LIMIT] recycle bin
   dismiss KEY        history → trash

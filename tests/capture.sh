@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Omarchy 4.5 live captures, end to end: the real Service.qml and backend in
-# Quickshell (offscreen) on a private D-Bus whose notification server plays
-# Omapager (tests/qml/capture.qml). Real senders (gdbus) send an inline
-# image-data picture with actions, an image-path picture whose file is gone
-# by the time the toast closes (Chromium's temp avatars), a secret, one under
-# Do Not Disturb (released at once) and one with "Show pictures" off. Checks
-# what lands in the archive, the saved pixels, and that a sender action runs
-# while the toast is up and not after. Temp HOME, store and bus; nothing
-# touches the real session or toasts.
+# Omarchy 4.5+ pictures off the bus, end to end: the real Service.qml and
+# backend (`backend.sh bus`) in Quickshell (offscreen) on a private D-Bus
+# whose notification server plays Omapager (tests/qml/capture.qml). Real
+# senders (gdbus) send an inline image-data picture, an image-path picture
+# whose file is gone by the time the toast closes (Chromium's temp avatars),
+# an RGB picture with padded rows,
+# a secret, one under Do Not Disturb (released at once) and one with "Show
+# pictures" off. Checks what lands in the archive and the saved pixels.
+# Temp HOME, store and bus; nothing touches the real session or toasts.
 #   tests/capture.sh [PLUGIN_DIR]   (default: this checkout)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -55,23 +55,23 @@ notify() { # notify SUMMARY ACTIONS HINTS -> id
     | sed -n 's/^(uint32 \([0-9]*\),)$/\1/p'
 }
 ctl() { notify "CTL $*" '[]' '{}' > /dev/null; sleep 0.4; }
-dbus-monitor --session "type='signal',interface='org.freedesktop.Notifications'" > "$tmp/signals" 2>/dev/null &
-mon=$!
 HOME=$tmp/home XDG_STATE_HOME=$tmp/state YANC_SRC_DIR=$tmp/state/omarchy/notifications \
   YANC_STORE=$tmp/state/omarchy/yoyo.notification-center QT_QPA_PLATFORM=offscreen \
   timeout 60 qs -p "$cfg" > "$tmp/qs.log" 2>&1 &
 qsp=$!
 for _ in $(seq 1 100); do grep -q READY "$tmp/qs.log" && break; sleep 0.1; done
-sleep 0.5
+# The bus helper watches by now (started with the engine).
+for _ in $(seq 1 50); do pgrep -f "$cfg.*backend.sh bus" > /dev/null && break; sleep 0.1; done
+sleep 1
 # 4x2 RGBA: red, then blue; rowstride 16.
 px=$(printf 'byte 0xff, byte 0x00, byte 0x00, byte 0xff, %.0s' 1 2 3 4; printf 'byte 0x00, byte 0x00, byte 0xff, byte 0xff, %.0s' 1 2 3 4)
-notify Pic '["default","Open","reply","Reply"]' "{'image-data': <(4, 2, 16, true, 8, 4, [${px%, }])>}" > "$tmp/pic.id"
+notify Pic '["default","Open"]' "{'image-data': <(4, 2, 16, true, 8, 4, [${px%, }])>}" > /dev/null
 notify Path '["default","Open"]' "{'image-path': <'$tmp/avatar.png'>}" > /dev/null
+# 3x2 RGB, rows padded to 12 bytes: green, then red (no padding after the last).
+rgb=$(printf 'byte 0x00, byte 0xff, byte 0x00, %.0s' 1 2 3; printf 'byte 0x00, %.0s' 1 2 3; printf 'byte 0xff, byte 0x00, byte 0x00, %.0s' 1 2 3)
+notify Wide '[]' "{'image-data': <(3, 2, 12, false, 8, 3, [${rgb%, }])>}" > /dev/null
 notify "Your code 482913" '[]' "{'image-data': <(4, 2, 16, true, 8, 4, [${px%, }])>}" > /dev/null
 sleep 1.5
-ctl actions Pic
-ctl invoke Pic default
-ctl invoke Pic reply
 rm -f "$tmp/avatar.png"   # the sender drops its temp file
 ctl expire Path
 ctl dnd on
@@ -84,23 +84,26 @@ notify Off '[]' "{'image-data': <(4, 2, 16, true, 8, 4, [${px%, }])>}" > /dev/nu
 sleep 3
 ctl end
 wait "$qsp"
-kill "$mon" 2>/dev/null; wait "$mon" 2>/dev/null
 INNER
 dbus-run-session --config-file="$tmp/bus.conf" -- bash "$tmp/inner.sh" "$tmp" "$cfg"
-log=$(grep -E 'READY|NOTIFIED|ACTIONS|INVOKE|CLOSED|ARCHIVED|PATCHED|END|yoyo|ReferenceError|TypeError|rror' "$tmp/qs.log")
+log=$(grep -E 'READY|NOTIFIED|CLOSED|ARCHIVED|PATCHED|END|yoyo|ReferenceError|TypeError|rror' "$tmp/qs.log")
 printf '%s\n' "$log" | sed 's/^/      /'
 
 a=$store/archive.jsonl
 img() { jq -r --arg s "$1" 'select(.summary == $s) | .image' "$a" 2>/dev/null | sed 's#^file://##'; }
-expect "service found the fake Omapager and the bar host" "$(grep -o 'READY.*' <<< "$log" | head -n1)" "READY engine=omapager host=true"
+expect "engine read from the files, no service needed" "$(grep -o 'READY.*' <<< "$log" | head -n1)" "READY engine=omapager"
 pic=$(img Pic)
 expect "inline image-data picture archived" "$pic" "$store/images/$(jq -r 'select(.summary == "Pic") | .key' "$a")-image.png"
 if [[ -f $pic ]]; then
-  expect "...pixels as sent (4x2, red over blue)" "$(magick "$pic" -format '%wx%h %[pixel:p{0,0}] %[pixel:p{0,1}]' info:)" "4x2 srgba(255,0,0,1) srgba(0,0,255,1)"
+  expect "...pixels as sent (4x2, red over blue)" "$(magick "$pic" -alpha set -format '%wx%h %[pixel:p{0,0}] %[pixel:p{0,1}]' info:)" "4x2 srgba(255,0,0,1) srgba(0,0,255,1)"
 else no "...pixels as sent" "no file"; fi
+wide=$(img Wide)
+if [[ -n $wide && -f $wide ]]; then
+  expect "RGB with a padded rowstride (3x2, green over red)" "$(magick "$wide" -alpha set -format '%wx%h %[pixel:p{2,0}] %[pixel:p{0,1}]' info:)" "3x2 srgba(0,255,0,1) srgba(255,0,0,1)"
+else no "RGB with a padded rowstride" "image: '$wide'"; fi
 path=$(img Path)
 if [[ -n $path && -f $path ]]; then
-  expect "image-path picture kept after the sender deleted it (6x3 green)" "$(magick "$path" -format '%wx%h %[pixel:p{1,1}]' info:)" "6x3 srgba(0,255,0,1)"
+  expect "image-path picture kept after the sender deleted it (6x3 green)" "$(magick "$path" -alpha set -format '%wx%h %[pixel:p{1,1}]' info:)" "6x3 srgba(0,255,0,1)"
 else no "image-path picture kept after the sender deleted it" "image: '$path'"; fi
 quiet=$(img Quiet)
 if [[ -n $quiet && -f $quiet ]]; then ok "Do Not Disturb: picture saved though the toast was let go at once"
@@ -109,16 +112,8 @@ expect "secret: archived as the placeholder, no picture" \
   "$(jq -r 'select(.summary == "Verification notification") | .body + "|" + .image' "$a")" "[redacted]|"
 expect "Show pictures off: no picture" "$(jq -r 'select(.summary == "Off") | .image' "$a")" ""
 expect "nothing else in images/, nothing left in captures/" \
-  "$(find "$store/images" -type f | wc -l) $(find "$store/captures" -type f 2>/dev/null | wc -l)" "3 0"
-expect "live actions listed while the toast is up" "$(grep -o 'ACTIONS Pic .*' <<< "$log")" \
-  'ACTIONS Pic [{"id":"default","text":"Open"},{"id":"reply","text":"Reply"}]'
-expect "default action runs while the toast is up" "$(grep -o 'INVOKED Pic default .*' <<< "$log")" "INVOKED Pic default true"
-expect "...not after it closed" "$(grep -o 'INVOKED Pic reply .*' <<< "$log")" "INVOKED Pic reply false"
-pid=$(cat "$tmp/pic.id")
-if grep -A2 'member=ActionInvoked' "$tmp/signals" | tr -s ' \n' ' ' | grep -q "uint32 $pid string \"default\""; then
-  ok "the sender got ActionInvoked(default) on D-Bus"
-else no "the sender got ActionInvoked(default) on D-Bus" "$(grep -A2 ActionInvoked "$tmp/signals" | tr -s ' \n' ' ')"; fi
-expect "and only that one" "$(grep -c 'member=ActionInvoked' "$tmp/signals")" 1
+  "$(find "$store/images" -type f | wc -l) $(find "$store/captures" -type f 2>/dev/null | wc -l)" "4 0"
+expect "archive rows keep the notification id" "$(jq -r 'select(.summary == "Pic") | .oid > 0' "$a")" "true"
 if grep -qE 'ReferenceError|TypeError|Cannot invoke|unknown handle' "$tmp/qs.log"; then
   no "no QML errors" "$(grep -E 'ReferenceError|TypeError|Cannot invoke|unknown handle' "$tmp/qs.log" | head -n3)"
 else ok "no QML errors"; fi

@@ -12,7 +12,8 @@ Omarchy bar widget: notification history, trash, sounds, and auto-hide.
 | --- | --- |
 | ![Trash tab](docs/trash.png) | ![Settings tab](docs/settings.png) |
 
-Uses Omarchy's `omarchy.notifications` service, so leave it enabled. Disable
+Works alongside Omarchy's own notifications (leave them enabled): it reads
+their files and drives them through `omarchy-shell notifications`. Disable
 any other notification-center widget first, or you get two bells.
 
 Contents: [Requirements](#requirements) · [Omarchy versions](#omarchy-versions) ·
@@ -21,8 +22,8 @@ Contents: [Requirements](#requirements) · [Omarchy versions](#omarchy-versions)
 
 ## Requirements
 
-Omarchy with its notification service (`omarchy.notifications`) and
-`omarchy-shell`. Most of these ship with Omarchy; Arch package in brackets.
+Omarchy 4.0.x, 4.5 or 4.6 with its notifications and `omarchy-shell`. Most
+of these ship with Omarchy; Arch package in brackets.
 
 Required:
 
@@ -34,7 +35,9 @@ Required:
 Optional — the feature is skipped or shows an error without it:
 
 - `file` [file] — check notification icons/images before copying them
-- `magick` [imagemagick] — shrink large image previews
+- `magick` [imagemagick] — shrink large image previews; on 4.5+ also turns
+  inline notification pictures into PNGs
+- `dbus-monitor`, `dbus-send` [dbus] — on 4.5+, notification pictures (see below)
 - `pw-play` [pipewire-audio] + freedesktop sounds [sound-theme-freedesktop],
   or `canberra-gtk-play` [libcanberra] — notification sounds
 - `wl-copy` [wl-clipboard] — Copy
@@ -43,29 +46,44 @@ Optional — the feature is skipped or shows an error without it:
 
 ## Omarchy versions
 
-Works with both notification engines; the plugin picks one at startup.
+Works with both notification engines; the plugin picks one from the files
+Omarchy writes, and looks again while it finds the old one (Omapager writes
+nothing before its first notification).
 
 - **Omarchy 4.0.x** — copies each notification, pictures included, into its
   own history. Nothing changed here.
-- **Omarchy 4.5 (Omapager)** — reads the engine's `live.json` / `history.json`
-  under `~/.local/state/omarchy/notifications/`. Auto-hide closes toasts
-  through the engine (and waits while you hover the stack), and DND follows
-  the engine's own switch. Omapager's files keep no pictures and no actions,
-  so the plugin gets what it can while a toast is on screen:
-  - **Pictures** are saved the moment a toast arrives (inline image data or
-    an image file, scaled to 512 px at most), even when Do Not Disturb lets
-    the toast go at once. Off with *Show pictures*. Screenshot previews come
-    from Omarchy's click command, as on 4.0.
+- **Omarchy 4.5 and 4.6 (Omapager)** — reads the engine's `live.json` /
+  `history.json` / `quiet.json` under `~/.local/state/omarchy/notifications/`.
+  Since 4.5 only full-bar plugins may use Omarchy's notification service, so
+  this bar widget never asks for it; everything goes through those files and
+  `omarchy-shell notifications`:
+  - **Do Not Disturb** shows what `quiet.json` says and is switched with
+    `setDnd`.
+  - **Auto-hide** gives every toast its own clock and dismisses the stack
+    (`dismissAll`) once all of them ran out; it waits while the stack is
+    expanded under the pointer or keyboard.
+  - **Pictures**: Omapager's files keep none, so the plugin saves them off the
+    session bus as notifications arrive (`backend.sh bus`, which runs
+    `dbus-monitor`): inline image data or an image file, scaled to 512 px at
+    most, even when Do Not Disturb lets the toast go at once. Only pictures
+    are written; the text stays in Omapager's files. Off with *Show
+    pictures*. Screenshot previews come from Omarchy's click command, as
+    on 4.0.
   - **Links**: the first web address in the text, else the site a browser
     notification came from. With *Auto* clicks, a row whose app can't be
     focused opens it.
-  - **Actions**: while the toast is still up, clicking its row (*Auto*) runs
-    the sender's default action. Once it closes, actions are gone for good.
+  - **Click**: while the newest toast is still up, clicking its row (*Auto*)
+    clicks the toast (`invokeLast`), which runs its command or the sender's
+    default action.
 
   Limits: a picture is only saved while the bar widget is loaded; an
-  in-place update keeps the first picture; verification-code notifications
-  are stored only as Omarchy's placeholder, with no picture or link; the
-  plugin never runs Omarchy's `--action` commands.
+  in-place update keeps the first picture; auto-hide never closes one toast
+  on its own (the CLI picks toasts by their text, which would put
+  notification text on a command line), so a new toast keeps older ones up
+  until its own time runs out; only the newest toast can be clicked through,
+  and the sender's other buttons are not offered; verification-code
+  notifications are stored only as Omarchy's placeholder, with no picture or
+  link; the plugin never runs Omarchy's `--action` commands.
 
 ## Install
 
@@ -117,23 +135,25 @@ tests/run.sh
 Checks the vendored UI kit, runs the Model.js tests with Node and the
 backend tests against a temporary store (your notifications are never
 touched). `tests/autohide.sh` runs the real service in Quickshell (`qs`,
-offscreen) against a fake toast stack and times auto-hide;
-`tests/omapager.sh` does the same against a fake Omarchy 4.5 engine, and
-`tests/capture.sh` sends real notifications (pictures, actions, a secret,
-DND) to a 4.5-like server on a private D-Bus. Also needs `node`.
+offscreen) against fake Omapager files and a fake `omarchy-shell`, and times
+auto-hide; `tests/omapager.sh` checks archiving, Do Not Disturb and clicks
+the same way, and `tests/capture.sh` sends real notifications (pictures, a
+secret, DND) to a 4.5-like server on a private D-Bus and checks what the bus
+helper saves. Also needs `node`.
 
 Layout:
 
 - `Service.qml`: the store the bar and panel share (entries, DND,
-  settings, engine); its parts live in `service/` (actions, auto-hide, live
-  toasts, settings, watcher).
+  settings, engine); its parts live in `service/` (actions, auto-hide,
+  live.json, settings, watcher).
 - `BarWidget.qml`, `Panel.qml`: the bell and the panel; panel parts in
   `components/`.
 - `Model.js` (rows, settings, links), `Nav.js` (keyboard cursor),
   `defaults.js`: pure logic, tested by `tests/model.test.js`.
 - `scripts/backend.sh`: the store on disk; one module per job in
   `scripts/lib/` (store, legacy and omapager ingest, images, watch,
-  settings, sound), jq programs in `scripts/lib/*.jq`.
+  settings, sound, bus pictures), jq programs and the bus parser
+  (`bus.awk`) beside them.
 - `vendor/yoyo-ui`: the shared [omarchy-yoyo-ui](https://github.com/Loafer19/omarchy-yoyo-ui)
   kit. Don't edit it here; `tools/sync-ui.sh` updates it and
   `tools/sync-ui.sh --check` (part of `tests/run.sh`) checks it.

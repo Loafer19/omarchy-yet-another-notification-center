@@ -1,11 +1,12 @@
-// Omarchy 4.5 live-capture harness: a real Quickshell NotificationServer on a
-// private D-Bus plays Omapager (refs/refsRevision, liveEntries/historyEntries
-// written to live.json/history.json, invokeAction, Do Not Disturb releasing a
-// toast at once, secrets stored as the redacted placeholder) for the real
-// Service.qml. Senders are gdbus calls from tests/capture.sh; a summary
-// starting with "CTL " is a harness command instead of a toast. Prints
-// "NOTIFIED", "ACTIONS", "INVOKE", "CLOSED", "ARCHIVED", "PATCHED". Never
-// run against the real daemon: tests/capture.sh starts its own bus.
+// Omarchy 4.5+ bus-picture harness: a real Quickshell NotificationServer on a
+// private D-Bus plays Omapager (live.json/history.json with originalId, Do
+// Not Disturb releasing a toast at once, secrets stored as the redacted
+// placeholder) for the real Service.qml, which gets no service (a bar widget
+// plugin gets none on 4.5+) and so saves pictures off the bus (`backend.sh
+// bus`). Senders are gdbus calls from tests/capture.sh; a summary starting
+// with "CTL " is a harness command instead of a toast. Prints "NOTIFIED",
+// "CLOSED", "ARCHIVED", "PATCHED". Never run against the real daemon:
+// tests/capture.sh starts its own bus.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -23,8 +24,6 @@ ShellRoot {
     property var liveEntries: []
     property var historyEntries: []
     property bool doNotDisturb: false
-    function holding() { return false }
-    function setDoNotDisturb(v) { doNotDisturb = v === true }
     function put(row) {
       liveEntries = liveEntries.filter(function(r) { return r.key !== row.key }).concat([row])
       liveFile.setText(JSON.stringify(liveEntries) + "\n")
@@ -44,41 +43,19 @@ ShellRoot {
       historyFile.setText(JSON.stringify(historyEntries) + "\n")
       if (n) { console.log("CLOSED " + key + " " + reason); n.dismiss() }
     }
-    function closeToast(key, reason) { release(key, reason) }
-    function closeToasts(keys, reason) { for (var i = 0; i < keys.length; i++) release(keys[i], reason) }
-    // Omapager's own: the sender's action, then the toast closes.
-    function invokeAction(key, identifier) {
-      var n = refs[key]
-      if (n) for (var i = 0; i < n.actions.length; i++)
-        if (n.actions[i].identifier === identifier) { console.log("INVOKE " + key + " " + identifier); n.actions[i].invoke() }
-      release(key, "activated")
-    }
   }
 
   FileView { id: liveFile; path: h.dir + "/live.json"; printErrors: false }
   FileView { id: historyFile; path: h.dir + "/history.json"; printErrors: false }
 
-  QtObject {
-    id: fakeShell
-    function firstPartyServiceFor(name) { return name === "omarchy.notifications" ? fake : null }
-  }
-
   N.Service {
     id: svc
-    shell: fakeShell
+    shell: null
     onEntryAdded: function(e) { console.log("ARCHIVED " + e.key + " image=" + e.image) }
     onEntriesReset: {
       for (var i = 0; i < svc.entries.length; i++)
         if (svc.entries[i].image) console.log("PATCHED " + svc.entries[i].key + " image=" + svc.entries[i].image)
     }
-  }
-
-  // The bar's window: the service draws pictures in its 0x0 host.
-  FloatingWindow {
-    implicitWidth: 40; implicitHeight: 20
-    color: "black"
-    Item { id: host; width: 0; height: 0; clip: true }
-    Component.onCompleted: svc.captureHost = host
   }
 
   NotificationServer {
@@ -117,15 +94,9 @@ ShellRoot {
     var p = c.split(" ")
     if (p[0] === "dnd") fake.doNotDisturb = p[1] === "on"
     else if (p[0] === "previews") svc.setSetting("showPreview", p[1] === "on")
-    else if (p[0] === "actions") {
-      var k = keyOf(p[1])
-      console.log("ACTIONS " + p[1] + " " + JSON.stringify(svc.liveActions(k, svc.liveRevision)))
-    } else if (p[0] === "invoke") {
-      var key = keyOf(p[1])
-      console.log("INVOKED " + p[1] + " " + p[2] + " " + svc.invokeLive(key, p[2]))
-    } else if (p[0] === "expire") fake.release(keyOf(p[1]), "expired")
+    else if (p[0] === "expire") fake.release(keyOf(p[1]), "expired")
     else if (p[0] === "end") { console.log("END"); Qt.quit() }
   }
 
-  Timer { interval: 1500; running: true; onTriggered: console.log("READY engine=" + svc.engine + " host=" + (svc.captureHost === host)) }
+  Timer { interval: 1500; running: true; onTriggered: console.log("READY engine=" + svc.engine) }
 }

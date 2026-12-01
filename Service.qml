@@ -24,50 +24,64 @@ Item {
   property bool loaded: false
   property bool doNotDisturb: false
 
-  // Which Omarchy notification engine is running (Model.engineOf): "legacy"
-  // (4.0.x, popupModel), "omapager" (4.5, liveEntries/historyEntries), or
-  // "auto" when no service turned up (the backend then goes by the files).
-  // "" until known; the watcher starts once it is.
+  // Which Omarchy notification engine is running: "legacy" (4.0.x,
+  // notifications.json) or "omapager" (4.5+, live.json/history.json), as
+  // `backend.sh engine` reads the files; "auto" when that failed (the
+  // watcher then decides). "" until known; the watcher starts once it is.
+  // A bar widget plugin gets no notification service on 4.5+ (only full-bar
+  // plugins do), so nothing here asks for one.
   property string engine: ""
-  property var engineService: null
 
   readonly property alias dndSettingsPath: dndFile.path
   readonly property int unread: Model.unreadCount(entries, lastSeen)
 
-  // --- Omarchy 4.5: pictures and actions of live toasts (LiveToasts) --------
-  property Item captureHost: null
   readonly property string storeDir: {
     var custom = Quickshell.env("YANC_STORE")
     if (custom) return custom
     var state = Quickshell.env("XDG_STATE_HOME")
     return (state ? state : Quickshell.env("HOME") + "/.local/state") + "/omarchy/yoyo.notification-center"
   }
-  // Bumped when a live row's sender actions may have changed.
-  readonly property int liveRevision: root.engineService && root.engineService.refsRevision !== undefined
-    ? Number(root.engineService.refsRevision) : 0
-
-  // The sender's actions while its toast is up ([] after): { id, text }.
-  // revision (liveRevision) only makes bindings re-evaluate.
-  function liveActions(key, revision) { return Model.liveActions(liveToasts.liveRef(key)) }
-  // Run one (Omapager then closes the toast); false when it is gone.
-  function invokeLive(key, id) { return liveToasts.invoke(key, id) }
-
-  function fileCapture(key) {
-    root.run("capture", root.storeCommand(["capture", key]), function(res) {
-      if (!res.ok || !res.data || res.data.key !== key) return
-      var next = Model.patchLine(root.entries, JSON.stringify(res.data))
-      if (next) { root.entries = next; root.entriesReset() }
-    })
+  // Omapager's files (live.json, history.json, quiet.json).
+  readonly property string sourceDir: {
+    var custom = Quickshell.env("YANC_SRC_DIR")
+    if (custom) return custom
+    var state = Quickshell.env("XDG_STATE_HOME")
+    return (state ? state : Quickshell.env("HOME") + "/.local/state") + "/omarchy/notifications"
   }
 
-  LiveToasts {
-    id: liveToasts
-    engineService: root.engineService
+  // --- Omarchy 4.5+: the toasts on screen (live.json) ------------------------
+  readonly property alias liveRows: liveFile.rows
+
+  LiveFile {
+    id: liveFile
+    path: root.sourceDir + "/live.json"
     active: root.engine === "omapager"
-    pictures: (root.cfg || {}).showPreview !== false
-    host: root.captureHost
-    storeDir: root.storeDir
-    onFiled: function(key) { root.fileCapture(key) }
+  }
+
+  // Click a toast that is still up, as the pointer would: the CLI can only
+  // click the newest one, so that is the only one this does. false: not
+  // possible (the caller falls back to the app or link).
+  function invokeLive(key) {
+    if (root.engine !== "omapager" || !Model.isSafeKey(key)) return false
+    var rows = liveFile.rows
+    if (!rows.length || String(rows[rows.length - 1].key) !== String(key)) return false
+    root.run("open", ["omarchy-shell", "notifications", "invokeLast"])
+    return true
+  }
+
+  // Pictures straight off the session bus (`backend.sh bus`): Omapager
+  // keeps none in its files. Each saved picture that already has its row
+  // comes back as the patched row.
+  Watcher {
+    id: busWatcher
+    command: root.storeCommand(["bus"])
+    ready: root.engine === "omapager" && (root.cfg || {}).showPreview !== false
+    onLine: function(text) { root.patch(text) }
+  }
+
+  function patch(text) {
+    var next = Model.patchLine(root.entries, text)
+    if (next) { root.entries = next; root.entriesReset() }
   }
 
   readonly property string script:
@@ -114,27 +128,28 @@ Item {
     return ["bash", root.script].concat(args)
   }
 
-  function notificationService() {
-    if (!shell) return null
-    var n = null
-    if (typeof shell.firstPartyServiceFor === "function")
-      n = shell.firstPartyServiceFor("omarchy.notifications")
-    if (!n && typeof shell.serviceFor === "function")
-      n = shell.serviceFor("omarchy.notifications")
-    return n
+  // Which engine the files say. Asked again on the 15 s poll while they say
+  // legacy: Omapager writes nothing before its first notification.
+  function refreshEngine() {
+    if (root.engine === "omapager") return
+    engineProc.start(root.storeCommand(["engine"]))
   }
 
-  function refreshEngine() {
-    var n = root.notificationService()
-    var found = Model.engineOf(n)
-    if (found === "omapager") {
-      if (root.engineService !== n) root.engineService = n
-      if (n.doNotDisturb !== undefined && root.doNotDisturb !== (n.doNotDisturb === true))
-        root.doNotDisturb = n.doNotDisturb === true
+  ListReader {
+    id: engineProc
+    queue: false
+    onOutput: function(text) {
+      var found = Model.engineFromLine(text)
+      if (!found) {
+        if (!root.engine) root.engine = "auto"
+        return
+      }
+      if (found === root.engine) return
+      var was = root.engine
+      root.engine = found
+      // The first engine starts the watcher (Watcher.ready); a change restarts it.
+      if (was) root.startWatch()
     }
-    if (!found || found === root.engine || root.engine === "omapager") return
-    root.engine = found
-    root.startWatch()
   }
 
   readonly property var watchArgs: root.engine === "legacy" || root.engine === ""
@@ -150,8 +165,8 @@ Item {
     onLine: function(text) { root.absorb(text) }
   }
 
-  // Do Not Disturb: Omarchy's file (DndFile), and on 4.5 also the service's
-  // doNotDisturb property.
+  // Do Not Disturb: shown from Omarchy's file (DndFile), set through
+  // `omarchy-shell notifications setDnd`.
   DndFile {
     id: dndFile
     engine: root.engine
@@ -162,13 +177,8 @@ Item {
     var want = on === true
     if (root.doNotDisturb === want) return
     root.doNotDisturb = want
-    var n = root.notificationService()
-    if (n && typeof n.setDoNotDisturb === "function") {
-      n.setDoNotDisturb(want)
-      return
-    }
     root.run("dnd", ["omarchy-shell", "notifications", "setDnd", want ? "on" : "off"], function(res) {
-      // Roll back; the FileView re-syncs from notifications.json anyway.
+      // Roll back; the FileView re-syncs from the file anyway.
       if (!res.ok) dndFile.read()
       if (!res.ok && root.doNotDisturb === want) root.doNotDisturb = !want
     })
@@ -277,45 +287,34 @@ Item {
     id: autoHide
     engine: root.engine
     autoHideMs: Number(root.cfg.autoHideMs || 0)
-    lookup: root.notificationService
+    liveRows: liveFile.rows
+    probe: root.deckHeld
     onDismissAll: root.run("dismiss-toasts", ["omarchy-shell", "notifications", "dismissAll"])
   }
 
-  Connections {
-    target: root.engineService
-    ignoreUnknownSignals: true
-    function onLiveEntriesChanged() { Qt.callLater(root.noteToasts); Qt.callLater(liveToasts.fileShots) }
-    function onHistoryEntriesChanged() { Qt.callLater(liveToasts.fileShots) }
-    // Synchronous on purpose: a silenced toast is let go right after.
-    function onRefsRevisionChanged() { liveToasts.captureLive() }
-    function onDoNotDisturbChanged() {
-      if (root.engineService) root.doNotDisturb = root.engineService.doNotDisturb === true
-    }
-  }
-
-  // No notification service after 3 s: let the backend pick by the files.
-  Timer {
-    id: engineFallback
-    interval: 3000
-    onTriggered: if (!root.engine) { root.engine = "auto"; root.startWatch() }
+  // done(held): whether Omapager's deck is expanded (pointer or keyboard on
+  // it), so auto-hide waits. Unknown counts as not held.
+  function deckHeld(done) {
+    root.run("probe-toasts", ["omarchy-shell", "notifications", "probe"], function(res) {
+      done(res.ok && !!res.data && res.data.expanded === true)
+    })
   }
 
   Timer {
     interval: 15000
     running: true
     repeat: true
-    onTriggered: root.load()
+    onTriggered: {
+      root.load()
+      root.refreshEngine()
+    }
   }
 
   Timer {
     interval: 400
     running: true
     repeat: true
-    onTriggered: {
-      root.refreshEngine()
-      root.noteToasts()
-      if (liveToasts.hasShots()) liveToasts.fileShots()
-    }
+    onTriggered: root.noteToasts()
   }
 
   ListReader {
@@ -386,7 +385,6 @@ Item {
 
   Component.onCompleted: {
     root.refreshEngine()
-    if (!root.engine) engineFallback.start()
     dndFile.read()
     loadSettings()
     readSeen()

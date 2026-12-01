@@ -118,10 +118,7 @@ eq("absorbLine rejects dup / bad key / junk", [
   M.absorbLine(entries, "{not json", 50),
   M.absorbLine(entries, "null", 50)], [null, null, null, null])
 // auto-hide: per-toast clocks
-const K = (id, summary, extra) => M.toastKey(Object.assign({ originalId: id, timestamp: 100 + id, summary: summary || "s", body: "b", image: "" }, extra || {}))
-eq("toastKey: same toast, same key; edit/replace -> new key",
-  [K(1) === K(1), K(1) === K(1, "edited"), K(1) === K(1, "s", { image: "/x.png" }), K(1) === K(2), M.toastKey(null), M.toastKey({})],
-  [true, false, false, false, "", "\u001f\u001f\u001f\u001f"])
+const K = (id, v) => "toast" + id + (v ? "/" + v : "")   // a toast id (Model.liveToastKey on 4.5+); v: a new version
 eq("plan: off forgets every clock", plain(M.autoHidePlan(0, [K(1)], { [K(1)]: 0 }, 5000)), { seen: {}, expire: [], next: -1 })
 eq("plan: off for junk ms", plain(M.autoHidePlan("abc", [K(1)], {}, 0)).next, -1)
 eq("plan: no toasts", plain(M.autoHidePlan(2000, [], { [K(1)]: 0 }, 100)), { seen: {}, expire: [], next: -1 })
@@ -208,12 +205,12 @@ eq("Panel reads no Omarchy widget settings", [/\bsetting\(/.test(panel), /pushSc
 // Fixtures: anonymised rows from a real 4.5 history.json/live.json.
 const fx = name => JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/omapager", name), "utf8"))
 const hist45 = fx("history.json"), live45 = fx("live.json")
-eq("engineOf: no service", M.engineOf(null), "")
-eq("engineOf: 4.0 (popupModel)", M.engineOf({ popupModel: { count: 0 }, expirePopup() {} }), "legacy")
-eq("engineOf: older Omarchy (no toast API)", M.engineOf({ setDoNotDisturb() {} }), "legacy")
-eq("engineOf: 4.5 (liveEntries + historyEntries)", M.engineOf({ liveEntries: live45, historyEntries: hist45, closeToast() {} }), "omapager")
-eq("engineOf: 4.5 with nothing on screen yet", M.engineOf({ liveEntries: [], historyEntries: [] }), "omapager")
-eq("engineOf: half the 4.5 API is not 4.5", M.engineOf({ liveEntries: [] }), "legacy")
+eq("liveRows: the real live.json", M.liveRows(JSON.stringify(live45)).map(r => r.key), ["nmvp5a1b2c", "nmvp5a3d4e"])
+eq("liveRows: junk and unsafe keys skipped", M.liveRows('[null, 3, {}, {"key":"../x"}, {"key":"a","ts":1}]').map(r => r.key), ["a"])
+eq("liveRows: not an array / not JSON / empty file", [M.liveRows('{"key":"a"}'), M.liveRows("nope"), M.liveRows("")], [[], [], []])
+eq("liveRows: at most 64", M.liveRows(JSON.stringify(Array.from({ length: 80 }, (_, i) => ({ key: "k" + i })))).length, 64)
+eq("engineFromLine", ['{"ok":true,"engine":"omapager"}', '{"ok":true,"engine":"legacy"}', '{"ok":true,"engine":"x"}', '{"ok":false,"error":"e"}', "junk"].map(M.engineFromLine),
+  ["omapager", "legacy", "", "", ""])
 eq("liveToasts: one per keyed row", M.liveToasts(live45).map(t => t.key), ["nmvp5a1b2c", "nmvp5a3d4e"])
 eq("liveToasts: every real history row has a key", M.liveToasts(hist45).length, hist45.length)
 eq("liveToasts: junk skipped", M.liveToasts([null, {}, { key: "" }, { key: "a", ts: 1 }]).map(t => t.key), ["a"])
@@ -242,24 +239,7 @@ eq("settingRows: legacy engine = 4.0 wording", JSON.stringify(M.settingRows(M.DE
 eq("settingRows: 4.5 keeps pictures again (captured live)", M.settingRows(M.DEFAULTS, "general", [], "omapager").filter(r => r.key === "showPreview")[0].subtitle,
   "Off stops keeping copies of new ones")
 
-// --- 4.5: live captures, links, actions ---------------------------------------
-eq("captureSource: inline image-data (qsimage)", M.captureSource("image://qsimage/12/3"), "image://qsimage/12/3")
-eq("captureSource: image-path hint", M.captureSource("image://icon//tmp/.org.chromium.Chromium.abc"), "file:///tmp/.org.chromium.Chromium.abc")
-eq("captureSource: file:// with spaces escaped", M.captureSource("file:///home/u/My%20Pics/a.png"), "file:///home/u/My%20Pics/a.png")
-eq("captureSource: themed icon is no picture", M.captureSource("image://icon/firefox"), "")
-eq("captureSource: refuses kernel/run/dotdot/relative/query", [
-  "image://icon//proc/self/environ", "/dev/zero", "/run/dbus/x", "/home/u/../etc/x", "a.png", "file://host/x.png",
-  "file:///tmp/a.png?x", "image://qsimage/a/b", "https://e.org/a.png", "/tmp//a.png"].map(M.captureSource), Array(10).fill(""))
-eq("captureSource: runtime dir allowed", M.captureSource("/run/user/1000/pic.png"), "file:///run/user/1000/pic.png")
-eq("fitSize: never upscales", plain(M.fitSize(64, 32, 512)), { width: 64, height: 32 })
-eq("fitSize: longest side capped", plain(M.fitSize(2000, 1000, 512)), { width: 512, height: 256 })
-eq("fitSize: empty", plain(M.fitSize(0, 10)), { width: 0, height: 0 })
-const red = { key: "r1", summary: "Verification notification", body: "[redacted]" }
-eq("captureVerdict: unknown yet -> wait", M.captureVerdict("k1", [], []), "wait")
-eq("captureVerdict: live row -> save", M.captureVerdict("k1", [{ key: "k1", summary: "a", body: "b" }], []), "save")
-eq("captureVerdict: closed row -> save", M.captureVerdict("k1", [], [{ key: "k1", summary: "a", body: "b" }]), "save")
-eq("captureVerdict: redacted -> drop", M.captureVerdict("r1", [red], []), "drop")
-eq("captureVerdict: bad key -> drop", M.captureVerdict("../x", [], []), "drop")
+// --- 4.5: captures and links ---------------------------------------
 eq("patchLine: replaces the entry", plain(M.patchLine([{ key: "a", image: "" }, { key: "b" }], '{"key":"a","image":"file:///x"}')),
   [{ key: "a", image: "file:///x" }, { key: "b" }])
 eq("patchLine: unknown key / junk", [M.patchLine([{ key: "a" }], '{"key":"z"}'), M.patchLine([], "nope"), M.patchLine([], '{"key":"../a"}')], [null, null, null])
@@ -268,9 +248,6 @@ eq("safeLink: everything else dropped", ["javascript:alert(1)", "file:///etc/pas
   "https://a..b/", "https://x.org/\n", "ftp://x.org/", "https://" + "a".repeat(2050)].map(M.safeLink), Array(9).fill(""))
 eq("rowFor: link sanitised", [M.rowFor({ key: "a", link: "https://x.org/" }, 0).link, M.rowFor({ key: "a", link: "javascript:1" }, 0).link, M.rowFor({ key: "a" }, 0).link],
   ["https://x.org/", "", ""])
-const ref = { actions: [{ identifier: "default", text: "" }, { identifier: "reply", text: "Reply" }, { identifier: "", text: "x" }] }
-eq("liveActions: identifiers and labels", plain(M.liveActions(ref)), [{ id: "default", text: "default" }, { id: "reply", text: "Reply" }])
-eq("hasLiveAction", [M.hasLiveAction(ref, "default"), M.hasLiveAction(ref, "nope"), M.hasLiveAction(null, "default")], [true, false, false])
 
 // --- keyboard cursor (Nav.js) -------------------------------------------------
 const TABS = [{ key: "history" }, { key: "trash" }, { key: "settings" }]

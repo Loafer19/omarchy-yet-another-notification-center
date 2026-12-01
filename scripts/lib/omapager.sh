@@ -2,8 +2,10 @@
 # Omarchy 4.5 (Omapager): notifications/live.json (on screen, oldest first)
 # and notifications/history.json (closed, newest first). Rows carry key, app,
 # appIcon (a theme name), summary, body, glyph, urgency and ts (seconds).
-# Pictures are never persisted there: the panel saves a live toast's picture
-# (captures/KEY.png) and `capture` files it. Sourced by backend.sh.
+# Pictures are never persisted there: `bus` (bus.sh) saves them off the
+# session bus as captures/bus/ID-SECONDS.png, and ingest hands each to its row
+# by originalId; captures/KEY.png (`capture`) still works for a picture saved
+# under the row's key. Sourced by backend.sh.
 
 engine_live="$src_dir/live.json"
 engine_history="$src_dir/history.json"
@@ -34,17 +36,24 @@ engine_redacted() {
   [[ $1 == "Verification notification" && $2 == "[redacted]" ]]
 }
 
-# Finish one new omapager entry (compact JSON with _exec/_redacted): attach the
-# captured picture and a screenshot preview from the click command, like 4.0;
-# a redacted placeholder keeps no picture at all.
+# Finish one new omapager entry (compact JSON with _exec): attach the picture
+# saved off the bus (or captured under its key) and a screenshot preview from
+# the click command, like 4.0; a redacted placeholder keeps no picture at all.
 engine_finish() {
-  local line=$1 key summary body exec image="" preview="" file_src
+  local line=$1 key summary body exec image="" preview="" file_src oid secs bus
   key=$(jq -r '.key' <<< "$line" 2>/dev/null) || return 0
   summary=$(jq -r '.summary' <<< "$line" 2>/dev/null)
   body=$(jq -r '.body' <<< "$line" 2>/dev/null)
+  oid=$(jq -r '.oid // 0' <<< "$line" 2>/dev/null)
+  secs=$(jq -r '((.timestamp // 0) / 1000 | floor)' <<< "$line" 2>/dev/null)
+  bus=$(bus_claim "$oid" "${secs:-0}")
   if engine_redacted "$summary" "$body"; then
     drop_images "$key"
+    [[ -n $bus ]] && rm -f -- "$bus"
   else
+    if [[ -n $bus ]] && valid_key "$key" && mv -f -- "$bus" "$captures/$key.png"; then
+      capture_one "$key" > /dev/null || true
+    fi
     image=$(captured_image "$key")
     exec=$(jq -r '._exec // ""' <<< "$line" 2>/dev/null)
     if [[ -n $exec ]] && previews_enabled; then
@@ -138,6 +147,7 @@ cmd_capture() {
 prune_captures() {
   local f key
   [[ -d $captures ]] && find "$captures" -maxdepth 1 -type f -name '*.png' -mmin +1440 -delete 2>/dev/null
+  prune_bus
   [[ -d $images ]] || return 0
   for f in "$images"/*-image.*; do
     [[ -f $f ]] || continue

@@ -14,6 +14,16 @@ Item {
 
   signal line(string text)
 
+  // Starts once ready (the engine is known); stops when no longer (the bus
+  // watcher with pictures turned off).
+  // Later, so command (bound to the same engine) is updated first.
+  onReadyChanged: {
+    if (watcher.ready) Qt.callLater(watcher.begin)
+    else if (!watcher.ready && proc.running) { watcher.switching = false; proc.running = false }
+  }
+
+  function begin() { if (watcher.ready && !proc.running) proc.running = true }
+
   function restart() {
     if (!watcher.ready) return
     if (proc.running) {

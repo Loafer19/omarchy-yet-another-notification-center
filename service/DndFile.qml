@@ -2,8 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Do Not Disturb as Omarchy stores it: notifications.json (4.0) or the
-// service's notifications/quiet.json (4.5). Single source of truth: polling
+// Do Not Disturb as Omarchy stores it: notifications.json (4.0) or
+// Omapager's notifications/quiet.json (4.5+). Single source of truth: polling
 // `dndState` raced the file (CLI lagged behind JSON) and made the
 // bell/toggle flicker.
 Item {

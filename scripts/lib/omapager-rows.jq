@@ -40,6 +40,8 @@ reduce inputs as $r ({k: ($have | map({(.): true}) | add // {}), out: []};
     urgency: (if (.urgency | tonumber? // 1) >= 2 then 2
               elif (.urgency | tonumber? // 1) <= 0 then 0
               else 1 end),
+    # The server's notification id: the key to pictures off the bus (bus.sh).
+    oid: ((.originalId // 0) | tonumber? // 0 | if . > 0 and . < 4294967296 then floor else 0 end),
     timestamp: (((.ts // 0) | ms) as $t
                 | if $t > 0 then $t else ((.closed_ts // 0) | ms) end)
   }
