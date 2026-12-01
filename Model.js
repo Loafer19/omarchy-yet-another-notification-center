@@ -433,7 +433,7 @@ function settingRows(cfg, filter, apps, engine) {
     add({ key: "soundCritical", kind: "enum", title: "Critical", subtitle: "Omarchy -u critical", optionSet: "sound", currentValue: canonicalSound(c.soundCritical || DEFAULTS.soundCritical) })
     add({ key: "soundNormal", kind: "enum", title: "Normal", subtitle: "The usual desktop notification", optionSet: "sound", currentValue: canonicalSound(c.soundNormal || c.defaultSound || DEFAULTS.soundNormal) })
     add({ key: "soundLow", kind: "enum", title: "Low", subtitle: "Omarchy -u low", optionSet: "sound", currentValue: canonicalSound(c.soundLow || DEFAULTS.soundLow) })
-    add({ key: "muteSoundWhenDnd", kind: "toggle", title: "Mute while Do Not Disturb", subtitle: "No sound while DND is on. History still records them.", checked: !!c.muteSoundWhenDnd })
+    add({ key: "muteSoundWhenDnd", kind: "toggle", title: "Mute while Do Not Disturb", subtitle: "No sound while DND is on. History still records them", checked: !!c.muteSoundWhenDnd })
     return rows
   }
   if (filter === "apps") {
