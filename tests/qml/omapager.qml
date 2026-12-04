@@ -68,7 +68,7 @@ ShellRoot {
       else if (e.verb === "dnd") quietFile.setText(JSON.stringify({ dnd: e.a === "on" }))   // toggled elsewhere
       else if (e.verb === "setdnd") svc.setDnd(e.a === "on")                               // toggled in the panel
       else if (e.verb === "probe") console.log("DND svc=" + svc.doNotDisturb + " " + t)
-      else if (e.verb === "click") console.log("CLICK " + e.a + " " + svc.invokeLive(e.a))
+      else if (e.verb === "click") console.log("CLICK " + e.a + " " + typeof svc.invokeLive)   // there is none, on purpose
       else if (e.verb === "end") {
         console.log("END " + t)
         Qt.quit()

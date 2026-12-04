@@ -14,7 +14,7 @@ trap 'pkill -f "inotifywait.*$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 pass=0; fail=0
 tol=${AH_TOLERANCE:-300}
 
-# The fake CLI: logs dismissAll/invokeLast/setDnd, answers probe from the
+# The fake CLI: logs dismissAll/setDnd, answers probe from the
 # harness's "expanded" file.
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/omarchy-shell" <<'CLI'
@@ -22,7 +22,7 @@ cat > "$tmp/bin/omarchy-shell" <<'CLI'
 [[ ${1:-} == notifications ]] || exit 1
 case ${2:-} in
   probe) printf '{"toasts":0,"expanded":%s}\n' "$(cat "$AH_DIR/expanded" 2>/dev/null || echo false)" ;;
-  dismissAll|invokeLast|setDnd) printf '%s %s\n' "$2" "${3:-}" >> "$AH_DIR/calls"; echo ok ;;
+  dismissAll|setDnd) printf '%s %s\n' "$2" "${3:-}" >> "$AH_DIR/calls"; echo ok ;;
   *) echo none ;;
 esac
 CLI

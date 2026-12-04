@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.7.1
+
+Security: a click on a History row can no longer run another notification's action. Reported in the marketplace review (omacom/omarchy-plugin-marketplace#16617, Medium: `components/RowOpener.qml` and `Service.qml` handed the click to Omapager's `invokeLast` without the row's key; if a newer toast arrived before the call, that toast's action ran). Thanks to @HANCORE-linux.
+
+- Omapager's CLI has no key-bound click (`invokeLast` always takes the newest toast), so the plugin does not use it any more: `Service.invokeLive()` and its use in `RowOpener.activateAt()` are gone. Clicking a row (*Auto* and *Focus the app*) now focuses the sender's app, or opens the row's picture or link; it never acts on a live toast. Checked every other call site: auto-hide (`dismissAll`) and Do Not Disturb (`setDnd`) take no row and stay.
+- The sender's own default action is no longer run from the panel (it only ran for the newest toast, on Omarchy 4.5+). *Clicking a notification* already said "Never runs the sender's command"; now that holds on every engine.
+- Tests: `tests/model.test.js` fails if any plugin source mentions `invokeLast` or a live-toast click, and if `RowOpener.qml` talks to the shell CLI; `tests/omapager.sh` checks the service has no click path and the fake CLI never sees `invokeLast`.
+
 ## v1.7.0
 
 - History stacks: notifications in a row from one app fold into one card with a *N more* chip, the next card peeking out under it. Open a stack with the chip, Enter, **l** / Right, or by resting the pointer on it (450 ms); fold it with *Fold* or **h** / Left (the cursor goes back to its head). Rows of an open stack sit indented under the head. Stacks fold again when the panel closes and stay open when a new one from the same app arrives on top.

@@ -3,9 +3,12 @@ import Quickshell.Io
 import "../Model.js" as Model
 
 // What clicking a History row does (settings "Clicking a notification"):
-// open its picture, run the sender's default action while the toast is up
-// (4.5), focus the app, or open its web address. Problems show on the row
-// (list.itemAtIndex(index).showNotice); success closes the panel.
+// open its picture, focus the sender's app, or open its web address.
+// Nothing here acts on a live toast: Omapager's CLI can only click "the
+// newest toast" and never one picked by key, so a click there could run
+// another notification's action when a newer toast arrived in between.
+// Problems show on the row (list.itemAtIndex(index).showNotice); success
+// closes the panel.
 Item {
   id: opener
   visible: false
@@ -45,13 +48,6 @@ Item {
         return
       }
       opener.openPicture(list, index, who, openPath)
-      return
-    }
-    // Omarchy 4.5+, the newest toast still up: click it, as the pointer
-    // would (its command or the sender's default action), which closes it.
-    var s = opener.store
-    if (action === "Auto" && s && typeof s.invokeLive === "function" && s.invokeLive(row.key)) {
-      opener.closeRequested()
       return
     }
     if (!opener.omarchyPath) {

@@ -284,6 +284,23 @@ const srow = (key, filter) => M.settingRows(M.DEFAULTS, filter || "general", [])
 eq("left/right on a history row steps its stack", [plain(N.move(at("rows", 2), 1, 0, nav({ activeTab: "history" }))), plain(N.move(at("rows", 2), -1, 0, nav({ activeTab: "history" })))],
   [{ section: "rows", index: 2, stack: 1 }, { section: "rows", index: 2, stack: -1 }])
 
+// Omapager's CLI cannot click a toast by key (only invokeLast, the newest), so
+// no plugin file may call it: a click on a row could run another notification's action
+{
+  const skip = new Set([".git", "vendor", "tests", "docs"])
+  const hits = []
+  const walk = d => fs.readdirSync(d, { withFileTypes: true }).forEach(e => {
+    if (skip.has(e.name)) return
+    const f = path.join(d, e.name)
+    if (e.isDirectory()) walk(f)
+    else if (/\.(qml|js|sh|jq|awk)$/.test(e.name) && /invokeLast|invokeLive/.test(fs.readFileSync(f, "utf8"))) hits.push(path.relative(dir, f))
+  })
+  walk(dir)
+  eq("no source file calls invokeLast or a live-toast click", hits, [])
+  const opener = fs.readFileSync(path.join(dir, "components/RowOpener.qml"), "utf8")
+  eq("RowOpener never talks to a live toast", /invoke|omarchy-shell/.test(opener.replace(/^\s*\/\/.*$/gm, "")), false)
+}
+
 // History stacks
 const sr = (key, app) => ({ key, app })
 const runs = [sr("k6", "Slack"), sr("k5", "Slack"), sr("k4", "Slack"), sr("k3", "Mail"), sr("k2", "Slack"), sr("k1", "")]

@@ -72,16 +72,18 @@ nothing before its first notification).
   - **Links**: the first web address in the text, else the site a browser
     notification came from. With *Auto* clicks, a row whose app can't be
     focused opens it.
-  - **Click**: while the newest toast is still up, clicking its row (*Auto*)
-    clicks the toast (`invokeLast`), which runs its command or the sender's
-    default action.
+  - **Click**: a History row never acts on a toast. Omapager can only
+    click "the newest toast" (`invokeLast`), not one picked by key, so a
+    click could run a newer notification's action; the plugin does not call
+    it. Clicking focuses the sender's app (or opens the row's link or
+    picture).
 
   Limits: a picture is only saved while the bar widget is loaded; an
   in-place update keeps the first picture; auto-hide never closes one toast
   on its own (the CLI picks toasts by their text, which would put
   notification text on a command line), so a new toast keeps older ones up
-  until its own time runs out; only the newest toast can be clicked through,
-  and the sender's other buttons are not offered; verification-code
+  until its own time runs out; the sender's own buttons are not offered (a
+  click only focuses the app); verification-code
   notifications are stored only as Omarchy's placeholder, with no picture or
   link; the plugin never runs Omarchy's `--action` commands.
 

@@ -3,7 +3,7 @@
 # Quickshell (offscreen) against fake Omapager files (tests/qml/omapager.qml)
 # and a fake `omarchy-shell` on PATH: engine detection from the files,
 # archiving from live.json/history.json, Do Not Disturb both ways (quiet.json
-# and setDnd), clicking the newest toast (invokeLast), no old history/ folder.
+# and setDnd), no toast clicks through the CLI (invokeLast), no old history/ folder.
 # Temp HOME and store; nothing touches real toasts.
 #   tests/omapager.sh [PLUGIN_DIR]   (default: this checkout)
 set -uo pipefail
@@ -53,12 +53,12 @@ ok() { if (( $? == 0 )); then printf 'PASS  %s\n' "$1"; pass=$((pass + 1)); else
 grep -q "^ARCHIVED S1 " <<< "$out" && grep -q "^ARCHIVED S2 " <<< "$out"; ok "live and closed rows archived"
 [[ $(grep -c "^ARCHIVED S1 " <<< "$out") == 1 && $(jq -r .key "$archive" 2>/dev/null | sort | paste -sd" ") == "S1 S2" ]]; ok "one archive row per key"
 [[ $(jq -r .oid "$archive" 2>/dev/null | sort -u | paste -sd" ") == "1" ]]; ok "archive rows keep the notification id"
-[[ $out == *"CLICK S1 false"* ]]; ok "an older toast is not clicked"
-[[ $out == *"CLICK S2 true"* ]] && grep -qx "invokeLast " "$tmp/calls"; ok "the newest toast is clicked through invokeLast"
+[[ $out == *"CLICK S1 undefined"* && $out == *"CLICK S2 undefined"* ]]; ok "the service has no way to click a toast (neither an older nor the newest one)"
+! grep -q "^invokeLast" "$tmp/calls"; ok "invokeLast is never called"
 [[ $out == *"DND svc=true 3"* ]]; ok "DND set elsewhere shows"
 grep -qx "setDnd off" "$tmp/calls" && [[ $out == *"DND svc=false 4"* ]] && grep -q "\"dnd\":false" "$st/omarchy/notifications/quiet.json"; ok "DND set in the panel goes through setDnd"
 [[ ! -e $st/omarchy/notifications/history ]]; ok "no old history/ folder"
-! grep -qv "^\(invokeLast\|setDnd\) " "$tmp/calls"; ok "nothing but the CLI is called"
+! grep -qv "^setDnd " "$tmp/calls"; ok "nothing but setDnd is called"
 
 echo
 printf 'RESULT  %d passed, %d failed\n' "$pass" "$fail"

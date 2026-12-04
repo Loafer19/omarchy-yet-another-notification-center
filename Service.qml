@@ -58,17 +58,6 @@ Item {
     active: root.engine === "omapager"
   }
 
-  // Click a toast that is still up, as the pointer would: the CLI can only
-  // click the newest one, so that is the only one this does. false: not
-  // possible (the caller falls back to the app or link).
-  function invokeLive(key) {
-    if (root.engine !== "omapager" || !Model.isSafeKey(key)) return false
-    var rows = liveFile.rows
-    if (!rows.length || String(rows[rows.length - 1].key) !== String(key)) return false
-    root.run("open", ["omarchy-shell", "notifications", "invokeLast"])
-    return true
-  }
-
   // Pictures straight off the session bus (`backend.sh bus`): Omapager
   // keeps none in its files. Each saved picture that already has its row
   // comes back as the patched row.
