@@ -37,7 +37,7 @@ Optional — the feature is skipped or shows an error without it:
 - `file` [file] — check notification icons/images before copying them
 - `magick` [imagemagick] — shrink large image previews; on 4.5+ also turns
   inline notification pictures into PNGs
-- `dbus-monitor`, `dbus-send` [dbus] — on 4.5+, notification pictures (see below)
+- `busctl` [systemd], `dbus-send` [dbus], `awk` — on 4.5+, notification pictures (see below)
 - `pw-play` [pipewire-audio] + freedesktop sounds [sound-theme-freedesktop],
   or `canberra-gtk-play` [libcanberra] — notification sounds
 - `wl-copy` [wl-clipboard] — Copy
@@ -64,9 +64,14 @@ nothing before its first notification).
     expanded under the pointer or keyboard.
   - **Pictures**: Omapager's files keep none, so the plugin saves them off the
     session bus as notifications arrive (`backend.sh bus`, which runs
-    `dbus-monitor`): inline image data or an image file, scaled to 512 px at
-    most, even when Do Not Disturb lets the toast go at once. Only pictures
-    are written; the text stays in Omapager's files. Off with *Show
+    `busctl monitor --json`, one typed message a line, so a notification's
+    own text can never pass for another message): inline image data or an
+    image file, scaled to 512 px at most, even when Do Not Disturb lets the
+    toast go at once. Pictures over the limits are skipped (inline: 4096 px a
+    side, 4 MiB of rows; stored files: 8192 px a side, 25 megapixels); the
+    few waiting in a scratch folder are capped and deleted as soon as they
+    are used or dropped. Only pictures are written; the text stays in
+    Omapager's files. Off with *Show
     pictures*. Screenshot previews come from Omarchy's click command, as
     on 4.0.
   - **Links**: the first web address in the text, else the site a browser
@@ -150,9 +155,11 @@ backend tests against a temporary store (your notifications are never
 touched). `tests/autohide.sh` runs the real service in Quickshell (`qs`,
 offscreen) against fake Omapager files and a fake `omarchy-shell`, and times
 auto-hide; `tests/omapager.sh` checks archiving, Do Not Disturb and clicks
-the same way, and `tests/capture.sh` sends real notifications (pictures, a
-secret, DND) to a 4.5-like server on a private D-Bus and checks what the bus
-helper saves. Also needs `node`.
+the same way, `tests/bus.sh` feeds crafted bus messages to the picture parser and
+checks its limits and scratch cleanup, and `tests/bus-e2e.sh` and
+`tests/capture.sh` send real notifications (pictures, over-limit pictures,
+forged text, a secret, DND) to a 4.5-like server on a private D-Bus and check
+what the bus helper saves. Also needs `node`.
 
 Layout:
 
@@ -166,7 +173,7 @@ Layout:
 - `scripts/backend.sh`: the store on disk; one module per job in
   `scripts/lib/` (store, legacy and omapager ingest, images, watch,
   settings, sound, bus pictures), jq programs and the bus parser
-  (`bus.awk`) beside them.
+  (`bus.jq`, `bus-spool.awk`) beside them.
 - `vendor/yoyo-ui`: the shared [omarchy-yoyo-ui](https://github.com/Loafer19/omarchy-yoyo-ui)
   kit. Don't edit it here; `tools/sync-ui.sh` updates it and
   `tools/sync-ui.sh --check` (part of `tests/run.sh`) checks it.

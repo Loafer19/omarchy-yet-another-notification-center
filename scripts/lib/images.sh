@@ -36,8 +36,35 @@ image_ext() {
   esac
 }
 
+# Largest picture the plugin will keep or show: a side in px and the pixels
+# in all. A small file can still decode to a huge bitmap (a 5 MiB PNG of
+# nothing but blue is 30000 x 30000), which the panel would then render.
+image_max_side=8192
+image_max_pixels=25000000
+
+# Succeeds when picture FILE (jpeg, png, webp or gif) is within the limits
+# above, read from its header without decoding it: magick identify -ping,
+# or the header of a PNG or GIF when magick is missing (a jpeg or webp cannot
+# be measured then and is not kept). Anything it cannot measure fails.
+image_bounds_ok() {
+  local f=$1 w h dims
+  if command -v magick >/dev/null 2>&1; then
+    dims=$(timeout 5 magick identify -ping -limit memory 64MiB -limit map 64MiB \
+      -format '%w %h\n' -- "$f[0]" 2>/dev/null | head -n 1)
+  else
+    case $(head -c 8 -- "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n') in
+      89504e470d0a1a0a) dims=$(od -An -tu1 -j16 -N8 -- "$f" 2>/dev/null | awk '{ print $1 * 16777216 + $2 * 65536 + $3 * 256 + $4, $5 * 16777216 + $6 * 65536 + $7 * 256 + $8 }') ;;
+      47494638*) dims=$(od -An -tu1 -j6 -N4 -- "$f" 2>/dev/null | awk '{ print $1 + $2 * 256, $3 + $4 * 256 }') ;;
+    esac
+  fi
+  read -r w h <<< "${dims:-}"
+  [[ $w =~ ^[1-9][0-9]{0,8}$ && $h =~ ^[1-9][0-9]{0,8}$ ]] || return 1
+  (( w > 0 && h > 0 && w <= image_max_side && h <= image_max_side && w * h <= image_max_pixels ))
+}
+
 # Copies SRC (at most 5 MiB, an image) to images/KEY-SLOT.EXT and prints its
-# file:// URL; previews are scaled down to 720 px when magick is there.
+# file:// URL; previews are scaled down to 720 px when magick is there. An
+# image over the pixel limits is not kept.
 store_image() {
   local src=$1 key=$2 slot=$3 tmp dest ext
   tmp="$images/$key-$slot.tmp"
@@ -47,6 +74,7 @@ store_image() {
   fi
   ext=$(image_ext "$(file -bL --mime-type -- "$tmp" 2>/dev/null || true)") \
     || { rm -f -- "$tmp"; return 1; }
+  image_bounds_ok "$tmp" || { rm -f -- "$tmp"; return 1; }
   if [[ $slot == preview ]] && command -v magick >/dev/null 2>&1; then
     timeout 5 magick "$tmp" -auto-orient -resize '720x720>' -quality 82 "$tmp.resized" 2>/dev/null \
       && mv -f -- "$tmp.resized" "$tmp"

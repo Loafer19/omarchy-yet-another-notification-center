@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.7.2
+
+Security: the bus picture path now keeps D-Bus message framing, deletes what it drops and bounds image sizes on both import paths. Reported in the marketplace review of 1.7.1 (omacom/omarchy-plugin-marketplace#16617, three Medium findings). Thanks to @HANCORE-linux.
+
+- Attribution (`scripts/lib/bus.awk`, removed): the helper read `dbus-monitor`'s display text, where a notification's own summary or body could imitate another message and tie a picture to the wrong notification. It now runs `busctl --user monitor --json=short`, one typed JSON object per D-Bus message, checked by `scripts/lib/bus.jq`: a Notify counts only with the exact `susssasa{sv}i` signature and a typed `image-data` / `image-path` hint, an answer only from the notification server's own name, and text is never read for structure.
+- Scratch files (`scripts/lib/bus.sh`): a picture that is not claimed, replaced, refused or too old is deleted at once (pending list capped at 16, 60 s wait); hex spooled by `scripts/lib/bus-spool.awk` is capped at 8 files and deleted as soon as it is used; stale scratch files are swept every event; `captures/bus/` keeps the newest 64.
+- Size limits, bus path (`bus_png`, `bus.jq`): 8 bits, 3 or 4 channels, at most 4096 px a side, a rowstride of the row plus at most 256 bytes, rows times stride at most 4 MiB, and a byte count that fits the rows, all checked before anything is converted; ImageMagick runs with area, memory and map limits.
+- Size limits, every stored picture (`image_bounds_ok` in `store_image`, used by the Omapager capture, image-path, preview and legacy paths): dimensions are read without decoding and a picture over 8192 px a side or 25 megapixels is not kept. Without `magick` only PNG and GIF can be measured, so a jpeg or webp is not kept then (pictures already needed `magick` for the inline path).
+- Requires `busctl` (systemd) and `awk` instead of `dbus-monitor`. Update, then restart the shell once so the helper restarts.
+- Tests: `tests/bus.sh` (crafted messages: framing, injected text, every limit, spool cap, pending list and scratch cleanup, `bus_png`, `image_bounds_ok`), `tests/bus-e2e.sh` (the helper on a private bus, no Quickshell), and `tests/capture.sh` gained over-limit, forged-text and 900-megapixel cases.
+
 ## v1.7.1
 
 Security: a click on a History row can no longer run another notification's action. Reported in the marketplace review (omacom/omarchy-plugin-marketplace#16617, Medium: `components/RowOpener.qml` and `Service.qml` handed the click to Omapager's `invokeLast` without the row's key; if a newer toast arrived before the call, that toast's action ran). Thanks to @HANCORE-linux.
