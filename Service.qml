@@ -257,6 +257,19 @@ Item {
     root.run("clear", root.storeCommand(["clear"]), function() { root.load() })
   }
 
+  // Filtered History: only these notifications go to Trash, in one write.
+  function clearMatching(keys) {
+    var list = []
+    for (var i = 0; i < (keys || []).length; i++)
+      if (Model.isSafeKey(keys[i])) list.push(String(keys[i]))
+    if (!list.length) return
+    var gone = {}
+    for (i = 0; i < list.length; i++) gone[list[i]] = true
+    entries = entries.filter(function(e) { return !gone[String(e.key)] })
+    entriesReset()
+    root.run("clear", root.storeCommand(["clear", "--selected"]), function() { root.load() }, JSON.stringify(list))
+  }
+
   function emptyTrash() {
     trashEntries = []
     trashReset()

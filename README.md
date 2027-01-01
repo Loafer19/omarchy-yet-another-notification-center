@@ -5,7 +5,7 @@ Omarchy bar widget: notification history, trash, sounds, and auto-hide.
 ![History tab](preview.png)
 
 - **History**: search (`/`), urgency chips, DND, auto-hide, dismiss to trash
-- **Trash**: restore or empty; kept for the days set in Settings
+- **Trash**: search (`/`), restore or empty; kept for the days set in Settings
 - **Settings**: General, Sound (Play per clip), Apps
 
 | Trash | Settings |
@@ -109,8 +109,14 @@ Click the bell to open the panel; right-click it to toggle Do Not Disturb.
 | **j** / **k** | next / previous row |
 | **Enter** | open the row (a folded stack: open the stack), restore it (Trash) or change the setting |
 | **x** | move to Trash (History; a folded stack goes as a whole) or delete for good (Trash) |
-| **/** | search History |
+| **/** | search History or Trash |
 | **Esc** | end the search, cancel Empty trash, or close |
+
+**Clear and search.** In History, *Clear* moves notifications to Trash. With
+an urgency filter or a search, it moves only the matching notifications; with
+neither, it moves all of them. Search matches app, title and text in both
+History and Trash, and switching tabs ends the search. End a Trash search with
+**Esc** before emptying Trash.
 
 **Stacks.** Notifications that arrive one after another from the same app
 fold into one card in History, with a *N more* chip. Open a stack with the

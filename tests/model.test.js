@@ -331,5 +331,72 @@ const an = M.settingNudge({ kind: "appSound", app: "Slack" }, { appSounds: {} },
 eq("nudge: app sound starts from inherit", [an.app, an.value], ["Slack", M.cycle(["inherit"].concat(M.SOUND_IDS), "inherit", 1)])
 eq("nudge: nothing for no row / unknown kind", [M.settingNudge(null, {}, 1), M.settingNudge({ kind: "x" }, {}, 1)], [null, null])
 
+// --- filtered Clear and tab search ---------------------------------------------------
+{
+  const service = fs.readFileSync(path.join(dir, "Service.qml"), "utf8")
+  // Run the actual QML functions with a fake panel and store.
+  const fn = (src, name) => {
+    const start = src.indexOf("  function " + name + "(")
+    if (start < 0) throw new Error("missing function " + name)
+    const end = src.indexOf("\n  }\n", start)
+    return src.slice(start, end + 4)
+  }
+  const sample = [
+    { key: "a", app: "Slack", summary: "Deploy", body: "", urgency: 0, timestamp: 400 },
+    { key: "b", app: "Slack", summary: "Deploy", body: "", urgency: 0, timestamp: 300 },
+    { key: "c", app: "Mail", summary: "Deploy", body: "", urgency: 1, timestamp: 200 },
+    { key: "d", app: "Slack", summary: "Other", body: "", urgency: 0, timestamp: 100 }
+  ]
+  function clearWith(filter, historyFilter) {
+    const calls = []
+    const svc = {
+      entries: sample.slice(), entriesReset() {}, load() {},
+      run(action, command, done, input) { calls.push(input === undefined ? Array.from(command).join(" ") : [Array.from(command).join(" "), JSON.parse(input)]); },
+      storeCommand(args) { return args }
+    }
+    const c = { Model: M, root: svc }
+    Object.defineProperty(c, "entries", { get() { return svc.entries }, set(v) { svc.entries = v } })
+    for (const k of ["entriesReset", "load", "run", "storeCommand"]) c[k] = (...a) => svc[k](...a)
+    vm.createContext(c)
+    vm.runInContext(fn(service, "clearAll") + fn(service, "clearMatching"), c)
+    svc.clearAll = c.clearAll
+    svc.clearMatching = c.clearMatching
+    const pc = {
+      store: svc, filter, historyFilter,
+      historyFiltered: filter !== "" || historyFilter !== "all",
+      historyMatches: M.visibleEntries(sample, filter, historyFilter)
+    }
+    vm.createContext(pc)
+    vm.runInContext(fn(panel, "clearHistory") + "\nclearHistory()", pc)
+    return { calls, left: svc.entries.map(e => e.key) }
+  }
+  eq("Clear button uses filtered clearing", /onClearClicked:\s*root\.clearHistory\(\)/.test(panel), true)
+  eq("Clear filter state follows search and urgency",
+    /readonly property bool historyFiltered: filter !== "" \|\| historyFilter !== "all"/.test(panel), true)
+  eq("Clear with an urgency filter only clears that urgency, folded stacks included", clearWith("", "low"),
+    { calls: [["clear --selected", ["a", "b", "d"]]], left: ["c"] })
+  eq("Clear with a search only clears matching notifications", clearWith("deploy", "all"),
+    { calls: [["clear --selected", ["a", "b", "c"]]], left: ["d"] })
+  eq("Clear with urgency and search clears the intersection", clearWith("DEPLOY", "normal"),
+    { calls: [["clear --selected", ["c"]]], left: ["a", "b", "d"] })
+  eq("Clear with no matching notifications clears nothing", clearWith("missing", "all"),
+    { calls: [], left: ["a", "b", "c", "d"] })
+  eq("Clear without filters clears all history", clearWith("", "all"), { calls: ["clear"], left: [] })
+
+  const trashBinding = panel.match(/readonly property var trashView: ([\s\S]*?)\n  readonly property bool historyFiltered/)
+  eq("Trash view binding found", !!trashBinding, true)
+  const trashFor = (activeTab, filter) => trashBinding
+    ? Array.from(vm.runInNewContext(trashBinding[1], { Model: M, trashEntries: sample, activeTab, filter }), r => r.key)
+    : null
+  eq("Trash search by app", trashFor("trash", "mail"), ["c"])
+  eq("Trash search by title, case-insensitive", trashFor("trash", "DEPLOY"), ["a", "b", "c"])
+  eq("Trash search with no matches", trashFor("trash", "missing"), [])
+  eq("Trash without a search shows everything", trashFor("trash", ""), ["a", "b", "c", "d"])
+  eq("Trash is unfiltered by a History search", trashFor("history", "deploy"), ["a", "b", "c", "d"])
+  eq("Trash search uses the shared search field",
+    /visible:\s*root\.searching && \(root\.activeTab === "history" \|\| root\.activeTab === "trash"\)/.test(panel), true)
+  eq("switching tabs ends the search", /onActiveTabChanged:\s*\{\s*root\.disarmEmptyTrash\(\)\s*root\.endSearch\(\)/.test(panel), true)
+}
+
 console.log(`\npassed ${pass}, failed ${fail}`)
 process.exit(fail ? 1 : 0)

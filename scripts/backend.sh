@@ -51,7 +51,7 @@ case ${1:-} in
   dismiss) shift; cmd_dismiss "${1:-}" ;;
   restore) shift; cmd_restore "${1:-}" ;;
   purge) shift; cmd_purge "${1:-}" ;;
-  clear) shift; cmd_clear ;;
+  clear) shift; cmd_clear "$@" ;;
   empty-trash) shift; cmd_empty_trash ;;
   seen) shift; cmd_seen "$@" ;;
   unread) shift; cmd_unread ;;
@@ -77,6 +77,7 @@ yoyo.notification-center store
   restore KEY        trash → history
   purge KEY          delete from trash
   clear              all history → trash
+  clear --selected   only the history keys in a JSON array on stdin → trash
   empty-trash        delete trash
   seen [MS]          last-opened stamp
   unread             count newer than seen

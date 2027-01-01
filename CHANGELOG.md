@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.8.0
+
+- Clear in History respects the urgency filter and the search: it moves only matching notifications to Trash, including those in folded stacks (`backend.sh clear --selected`). With no filter, it still moves all of History (#3, reported by @ttk).
+- Trash can be searched with **/**, like History: app, title and text. Switching tabs ends the search. *Empty trash* is disabled while a Trash search is applied, so it can't delete hidden entries (#2, requested by @ttk).
+- Tests: filtered Clear and Trash search in `tests/model.test.js`, selective clearing in `tests/backend.sh`.
+
 ## v1.7.2
 
 Security: the bus picture path now keeps D-Bus message framing, deletes what it drops and bounds image sizes on both import paths. Reported in the marketplace review of 1.7.1 (omacom/omarchy-plugin-marketplace#16617, three Medium findings). Thanks to @HANCORE-linux.

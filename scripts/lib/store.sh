@@ -161,9 +161,58 @@ cmd_dismiss() { keyed_cmd dismiss dismissed history "${1:-}"; }
 cmd_restore() { keyed_cmd restore restored trash "${1:-}"; }
 cmd_purge() { keyed_cmd purge purged trash "${1:-}"; }
 
+# Only the keys in a JSON array file (filtered History). Same write order as
+# clear_all: Trash first, then History. Untouched lines are kept as they are.
+clear_selected() {
+  local input=$1 now tagged
+  now=$(now_ms)
+  [[ -s $archive ]] || return 0
+  tagged=$(jq -Rnr --slurpfile selected "$input" --argjson trashedAt "$now" '
+    (reduce $selected[0][] as $k ({}; .[$k] = true)) as $want
+    | inputs
+    | . as $line
+    | (try fromjson catch null) as $e
+    | if ($e | type) == "object"
+         and ($e.key != null)
+         and ($want[($e.key | tostring)] == true)
+      then "T\t" + (($e + {trashedAt: $trashedAt}) | tojson)
+      else "A\t" + $line
+      end
+  ' "$archive" 2>/dev/null) || return 1
+  [[ $tagged == *$'T\t'* ]] || return 0
+  if ! printf '%s\n' "$tagged" | sed -n 's/^A\t//p' > "$archive.tmp" \
+      || ! printf '%s\n' "$tagged" | sed -n 's/^T\t//p' > "$archive.trashing"; then
+    rm -f "$archive.tmp" "$archive.trashing"; return 1
+  fi
+  if ! cat "$archive.trashing" >> "$trash" || ! mv -f "$archive.tmp" "$archive"; then
+    rm -f "$archive.tmp" "$archive.trashing"; return 1
+  fi
+  rm -f "$archive.trashing"
+  return 0
+}
+
 cmd_clear() {
   ensure_store
-  with_lock clear_all || die "cannot write $store"
+  if [[ $# -eq 0 ]]; then
+    with_lock clear_all || die "cannot write $store"
+  elif [[ $# -eq 1 && $1 == --selected ]]; then
+    local input
+    input=$(mktemp "$store/clear.XXXXXX") || die "cannot write $store"
+    if ! cat > "$input" || ! jq -se '
+        length == 1 and (.[0] | type == "array"
+          and all(.[]; type == "string" and test("^[A-Za-z0-9._+-]{1,128}$")))
+      ' "$input" >/dev/null 2>&1; then
+      rm -f "$input"
+      die "clear --selected needs a JSON array of keys on stdin"
+    fi
+    if ! with_lock clear_selected "$input"; then
+      rm -f "$input"
+      die "cannot write $store"
+    fi
+    rm -f "$input"
+  else
+    die "unknown clear option"
+  fi
   printf '{"ok":true,"cleared":true}\n'
 }
 

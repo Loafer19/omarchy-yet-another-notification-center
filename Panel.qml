@@ -88,9 +88,10 @@ Panel {
   readonly property bool emptyTrashArmed: trashBar.armed
 
   function disarmEmptyTrash() { trashBar.disarm() }
+  onFilterChanged: disarmEmptyTrash()
 
   function requestEmptyTrash() {
-    if (!store || trashView.length === 0) {
+    if (!store || trashView.length === 0 || (activeTab === "trash" && filter !== "")) {
       disarmEmptyTrash()
       return
     }
@@ -145,7 +146,9 @@ Panel {
   readonly property bool stacking: root.cfg.groupByApp !== false
   readonly property var historyMatches: Model.visibleEntries(entries, filter, historyFilter)
   readonly property var historyView: Model.stackRows(root.historyMatches, root.stacking, root.openStacks)
-  readonly property var trashView: Model.rowsFor(trashEntries)
+  readonly property var trashView: activeTab === "trash" && filter !== ""
+    ? Model.visibleEntries(trashEntries, filter, "all") : Model.rowsFor(trashEntries)
+  readonly property bool historyFiltered: filter !== "" || historyFilter !== "all"
   readonly property var settingsView: Model.settingRows(cfg, settingsFilter, store && store.apps ? store.apps : [], store ? store.engine : "")
 
   property bool cursorActive: false
@@ -343,6 +346,16 @@ Panel {
   function restoreRow(row) { if (store && row) store.restore(row.key) }
   function purgeRow(row) { if (store && row) store.purge(row.key) }
 
+  function clearHistory() {
+    if (!store) return
+    if (historyFiltered) {
+      // historyMatches includes the notifications inside folded stacks.
+      store.clearMatching(historyMatches.map(function(row) { return row.key }))
+    } else {
+      store.clearAll()
+    }
+  }
+
   function startSearch() {
     searching = true
     Qt.callLater(function() { if (root.searching) search.forceActiveFocus() })
@@ -355,6 +368,7 @@ Panel {
 
   onActiveTabChanged: {
     root.disarmEmptyTrash()
+    root.endSearch()
     root.selectedIndex = 0
     root.focusSection = root.activeFilterChips.length > 0 ? "filters" : "rows"
   }
@@ -433,21 +447,12 @@ Panel {
           width: parent.width
           visible: root.activeTab === "history"
           count: root.historyMatches.length
-          searching: root.filter !== ""
+          searching: root.historyFiltered
           dnd: root.dnd
           autoHide: root.autoHideOn
           onDndClicked: root.toggleDnd()
           onAutoHideClicked: root.toggleAutoHide()
-          onClearClicked: if (root.store) root.store.clearAll()
-        }
-
-        TextField {
-          id: search
-          width: parent.width
-          visible: root.searching && root.activeTab === "history"
-          placeholderText: "Search"
-          onTextChanged: root.filter = text
-          Keys.onEscapePressed: root.endSearch()
+          onClearClicked: root.clearHistory()
         }
 
         Yanc.TrashBar {
@@ -455,8 +460,18 @@ Panel {
           width: parent.width
           visible: root.activeTab === "trash"
           count: root.trashView.length
+          searching: root.activeTab === "trash" && root.filter !== ""
           days: Number(root.cfg.trashDays || 30)
           onEmptyTrash: if (root.store) root.store.emptyTrash()
+        }
+
+        TextField {
+          id: search
+          width: parent.width
+          visible: root.searching && (root.activeTab === "history" || root.activeTab === "trash")
+          placeholderText: "Search"
+          onTextChanged: root.filter = text
+          Keys.onEscapePressed: root.endSearch()
         }
 
         ChipRow {
@@ -534,8 +549,9 @@ Panel {
 
         BodyEmpty {
           visible: root.activeTab === "trash" && root.trashView.length === 0
-          title: "Trash is empty"
-          subtitle: root.trashKeptText + " before it is deleted"
+          title: root.filter !== "" ? "Nothing matches" : "Trash is empty"
+          subtitle: root.filter !== "" ? "Try a shorter or different search"
+            : root.trashKeptText + " before it is deleted"
         }
 
         Yanc.SettingsList {

@@ -11,6 +11,7 @@ Item {
   height: Style.space(28)
 
   property int count: 0
+  property bool searching: false      // a search filter is applied
   property real days: 30
   // Flush with the tabs, chips and cards by default.
   property int edgeMargin: 0
@@ -27,6 +28,7 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     text: {
       var kept = bar.days === 1 ? "1 day" : bar.days + " days"
+      if (bar.searching) return bar.count + " matching · " + kept
       return bar.count === 0 ? "Empty · kept " + kept : bar.count + " in trash · " + kept
     }
     color: Theme.dim
@@ -44,8 +46,12 @@ Item {
     confirmText: "Confirm?"
     armMs: 4000
     danger: true
-    enabled: bar.count > 0
-    tooltipText: bar.count === 0
+    // Emptying Trash is permanent; don't do it to hidden entries while a
+    // search shows only some of them.
+    enabled: bar.count > 0 && !bar.searching
+    tooltipText: bar.searching
+      ? "End the search to empty all of Trash"
+      : bar.count === 0
       ? "Trash is already empty"
       : (emptyChip.armed
         ? "Click again to delete forever — Esc or wait to cancel"

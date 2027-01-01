@@ -131,6 +131,49 @@ B sync >/dev/null
 # imports them again. Pinned here so a change to it is deliberate.
 expect "sync re-imports source files still present after empty-trash" "$(wc -l < "$store/archive.jsonl")" 4
 
+echo "== filtered clear"
+cp "$store/archive.jsonl" "$tmp/archive.restore"
+cp "$store/trash.jsonl" "$tmp/trash.restore"
+reset_filtered() {
+  jq -nc --argjson t "$now" '
+    {key:"f1",app:"Slack",summary:"Deploy",urgency:0,timestamp:$t},
+    {key:"f2",app:"Mail",summary:"Invoice",urgency:1,timestamp:$t},
+    {key:"f3",app:"Slack",summary:"Deploy again",urgency:0,timestamp:$t},
+    {key:123,app:"Numeric",summary:"n",urgency:2,timestamp:$t},
+    {key:"constructor",app:"Other",summary:"c",urgency:2,timestamp:$t}
+  ' > "$store/archive.jsonl"
+  jq -nc --argjson t "$now" '{key:"old",app:"Old",summary:"old",timestamp:$t,trashedAt:$t}' > "$store/trash.jsonl"
+}
+reset_filtered
+cp "$store/archive.jsonl" "$tmp/filtered.before"
+expect "filtered clear ok" "$(printf '["f1","f3","123"]' | YANC_NOW_MS=$now B clear --selected)" '{"ok":true,"cleared":true}'
+expect "filtered clear keeps unmatched history" "$(keys "$store/archive.jsonl")" "$(sorted f2 constructor)"
+expect "filtered clear moves selected rows to trash" "$(keys "$store/trash.jsonl")" "$(sorted f1 f3 123 old)"
+expect "filtered clear stamps trashed rows" "$(jq -s --argjson t "$now" '[.[] | select(.key != "old")] | all(.trashedAt == $t)' "$store/trash.jsonl")" true
+expect "filtered clear keeps remaining history lines unchanged" "$(cat "$store/archive.jsonl")" "$(jq -c 'select(.key == "f2" or .key == "constructor")' "$tmp/filtered.before")"
+
+reset_filtered
+cp "$store/trash.jsonl" "$tmp/filtered-trash.before"
+for bad in '' 'not json' '{}' 'null' '["f1", 2]' '["f1","../x"]' '["f1"] []'; do
+  out=$(printf '%s' "$bad" | B clear --selected 2>/dev/null); rc=$?
+  expect "filtered clear refuses invalid input: $bad" "$rc $(jq -r .ok <<< "$out")" "1 false"
+done
+out=$(B clear --unknown 2>/dev/null); rc=$?
+expect "clear refuses unknown option" "$rc $(jq -r .ok <<< "$out")" "1 false"
+expect "filtered clear with empty selection ok" "$(printf '[]' | B clear --selected)" '{"ok":true,"cleared":true}'
+expect "filtered clear with unknown key ok" "$(printf '["missing"]' | B clear --selected)" '{"ok":true,"cleared":true}'
+expect "empty or invalid filtered clear leaves history" "$(cat "$store/archive.jsonl")" "$(cat "$tmp/filtered.before")"
+expect "empty or invalid filtered clear leaves trash" "$(cat "$store/trash.jsonl")" "$(cat "$tmp/filtered-trash.before")"
+
+mv "$store/trash.jsonl" "$tmp/trash.saved2"; mkdir "$store/trash.jsonl"
+out=$(printf '["f1"]' | B clear --selected 2>/dev/null); rc=$?
+expect "filtered clear fails when trash is unwritable" "$rc $(jq -r .ok <<< "$out")" "1 false"
+expect "history untouched after failed filtered clear" "$(cat "$store/archive.jsonl")" "$(cat "$tmp/filtered.before")"
+expect "filtered clear removes its temporary files" "$(find "$store" -maxdepth 1 \( -name 'clear.*' -o -name 'archive.tmp' -o -name 'archive.trashing' \) | wc -l)" 0
+rmdir "$store/trash.jsonl"; mv "$tmp/trash.saved2" "$store/trash.jsonl"
+cp "$tmp/archive.restore" "$store/archive.jsonl"
+cp "$tmp/trash.restore" "$store/trash.jsonl"
+
 echo "== failures leave data intact"
 cp "$store/archive.jsonl" "$tmp/archive.before"
 mv "$store/trash.jsonl" "$tmp/trash.saved"; mkdir "$store/trash.jsonl"   # trash cannot be written

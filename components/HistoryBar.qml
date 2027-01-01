@@ -8,7 +8,7 @@ Item {
   height: Style.space(28)
 
   property int count: 0
-  property bool searching: false      // a search filter is applied
+  property bool searching: false      // a search or urgency filter is applied
   property bool dnd: false
   property bool autoHide: false
   // Flush with the tabs, chips and cards by default.
@@ -61,8 +61,8 @@ Item {
       text: "Clear"
       enabled: bar.count > 0
       tooltipText: bar.count > 0
-        ? "Move everything in History to Trash"
-        : "History is already empty"
+        ? (bar.searching ? "Move matching notifications to Trash" : "Move everything in History to Trash")
+        : (bar.searching ? "No matching notifications" : "History is already empty")
       onClicked: bar.clearClicked()
     }
   }
