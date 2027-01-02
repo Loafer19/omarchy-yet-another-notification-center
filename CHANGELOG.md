@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.1
+
+Security: notification pictures are no longer written to the persistent store before redaction is checked. Reported in the marketplace review of 1.8.0 (omacom/omarchy-plugin-marketplace#20435, Medium). Thanks to @HANCORE-linux.
+
+- Bus pictures (`scripts/lib/bus.sh`): a picture off the session bus waited in `captures/bus/` in the store until its row was archived, and redaction was only checked then. If no matching row was ever processed, a private picture stayed on disk until it was pruned. Such pictures now wait in a private folder on tmpfs (`$XDG_RUNTIME_DIR`, else `/dev/shm`), together with the helper's scratch files, and are copied into `images/` only for an archived row that is not redacted. A redacted row's picture is deleted at once, and a picture nobody claims expires in memory.
+- `capture` (`scripts/lib/omapager.sh`): a picture whose row is not archived yet was copied into `images/` before anything could tell whether the row would be redacted. It now waits in the same tmpfs folder until ingest archives the row and decides. A staged file that is not a picture is still refused and deleted right away.
+- Update from 1.8.0 or earlier: bus pictures and scratch folders an older version left in `captures/` are removed, and staged `captures/KEY.png` files are moved to the tmpfs folder, on the next sync or helper start.
+- Without a tmpfs, pictures that are not yet checked are dropped instead of written to disk, and the bus helper does not start.
+- Tests: `tests/redaction.sh` (bus picture with no matching row, row archived after the picture, redacted rows before and after it, `capture` before ingest, helper killed with SIGKILL, leftovers of an older version, no tmpfs).
+
 ## v1.8.0
 
 - Clear in History respects the urgency filter and the search: it moves only matching notifications to Trash, including those in folded stacks (`backend.sh clear --selected`). With no filter, it still moves all of History (#3, reported by @ttk).

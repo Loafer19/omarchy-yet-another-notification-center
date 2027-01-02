@@ -3,9 +3,10 @@
 # and notifications/history.json (closed, newest first). Rows carry key, app,
 # appIcon (a theme name), summary, body, glyph, urgency and ts (seconds).
 # Pictures are never persisted there: `bus` (bus.sh) saves them off the
-# session bus as captures/bus/ID-SECONDS.png, and ingest hands each to its row
-# by originalId; captures/KEY.png (`capture`) still works for a picture saved
-# under the row's key. Sourced by backend.sh.
+# session bus as ID-SECONDS.png in the hold folder (tmpfs), and ingest hands
+# each to its row by originalId; a picture saved under the row's key
+# (`capture`) still works, and waits in the hold folder too. Sourced by
+# backend.sh.
 
 engine_live="$src_dir/live.json"
 engine_history="$src_dir/history.json"
@@ -39,20 +40,27 @@ engine_redacted() {
 # Finish one new omapager entry (compact JSON with _exec): attach the picture
 # saved off the bus (or captured under its key) and a screenshot preview from
 # the click command, like 4.0; a redacted placeholder keeps no picture at all.
+# The row is known here, so this is where redaction is decided: a picture
+# goes from the hold folder into images/ only for a row that is not redacted.
 engine_finish() {
-  local line=$1 key summary body exec image="" preview="" file_src oid secs bus
+  local line=$1 key summary body exec image="" preview="" file_src oid secs bus staged
   key=$(jq -r '.key' <<< "$line" 2>/dev/null) || return 0
   summary=$(jq -r '.summary' <<< "$line" 2>/dev/null)
   body=$(jq -r '.body' <<< "$line" 2>/dev/null)
   oid=$(jq -r '.oid // 0' <<< "$line" 2>/dev/null)
   secs=$(jq -r '((.timestamp // 0) / 1000 | floor)' <<< "$line" 2>/dev/null)
   bus=$(bus_claim "$oid" "${secs:-0}")
+  staged=$(held_capture "$key")
   if engine_redacted "$summary" "$body"; then
     drop_images "$key"
     [[ -n $bus ]] && rm -f -- "$bus"
+    drop_staged "$key"
   else
-    if [[ -n $bus ]] && valid_key "$key" && mv -f -- "$bus" "$captures/$key.png"; then
-      capture_one "$key" > /dev/null || true
+    if [[ -z $staged ]]; then staged=$bus; else [[ -n $bus ]] && rm -f -- "$bus"; fi
+    if [[ -n $staged ]] && valid_key "$key"; then
+      copy_image "$staged" "$key" "image" > /dev/null
+      drop_staged "$key"
+      [[ $staged == "$bus" ]] && rm -f -- "$bus"
     fi
     image=$(captured_image "$key")
     exec=$(jq -r '._exec // ""' <<< "$line" 2>/dev/null)
@@ -64,6 +72,54 @@ engine_finish() {
   jq -c --arg image "$image" --arg preview "$preview" \
     'del(._exec) | .image = $image | .preview = $preview' \
     <<< "$line" 2>/dev/null || jq -c 'del(._exec)' <<< "$line"
+}
+
+# Where a picture staged under KEY waits: the hold folder, or captures/ in
+# the store when an older version (or a caller) put it there. Prints the
+# path of a regular file, or nothing.
+staged_capture() {
+  local key=$1 f
+  valid_key "$key" || return 0
+  for f in ${hold_keys:+"$hold_keys/$key.png"} "$captures/$key.png"; do
+    [[ -f $f && ! -L $f ]] && { printf '%s' "$f"; return 0; }
+  done
+  return 0
+}
+
+# A picture held under KEY (hold folder only): what `capture` or the bus put
+# there for a row that was not archived yet. Prints its path, or nothing.
+held_capture() {
+  local key=$1
+  valid_key "$key" && [[ -n $hold_keys && -f $hold_keys/$key.png && ! -L $hold_keys/$key.png ]] || return 0
+  printf '%s' "$hold_keys/$key.png"
+}
+
+# Whether a staged file is a regular image file of an accepted type.
+staged_is_picture() {
+  local f=$1
+  [[ -f $f && ! -L $f ]] || return 1
+  command -v file >/dev/null 2>&1 || return 1
+  image_ext "$(file -bL --mime-type -- "$f" 2>/dev/null || true)" > /dev/null
+}
+
+drop_staged() {
+  local key=$1
+  valid_key "$key" || return 0
+  [[ -n $hold_keys ]] && rm -f -- "$hold_keys/$key.png"
+  rm -f -- "$captures/$key.png"
+  return 0
+}
+
+# The archived or trashed row KEY, compact JSON; nothing if there is none.
+stored_row() {
+  local key=$1 file
+  valid_key "$key" || return 0
+  for file in "$archive" "$trash"; do
+    have_key_in "$file" "$key" || continue
+    jq -Rc --arg k "$key" 'fromjson? // empty | select(.key == $k)' "$file" 2>/dev/null | head -n 1
+    return 0
+  done
+  return 0
 }
 
 # Keys archive, trash and the ledger hold, one JSON string per line.
@@ -100,23 +156,40 @@ ingest_engine() {
   return 0
 }
 
-# omapager: a picture the panel saved from a live toast (captures/KEY.png) is
-# checked like any other copy and moved into images/. If KEY is archived
-# already it gets the picture now (and is printed); otherwise ingest picks it
-# up. A redacted placeholder never gets one.
+# omapager: a picture staged under KEY (hold folder, or captures/KEY.png from
+# an older version) is checked like any other copy. If KEY is archived
+# already, redaction is decided now: a redacted placeholder never gets one,
+# any other row gets the picture (and is printed). If KEY is not archived
+# yet, the picture waits in the hold folder (tmpfs), never in the store,
+# until ingest archives the row and decides; without a tmpfs it is dropped.
 capture_one() {
-  local key=$1 staged="$captures/$1.png" dest file patched=""
-  [[ -f $staged && ! -L $staged ]] || return 2
+  local key=$1 staged dest file patched="" row
+  staged=$(staged_capture "$key")
+  [[ -n $staged ]] || return 2
+  # Not a picture: refused and deleted now, whether or not the row is there.
+  if ! staged_is_picture "$staged"; then
+    drop_staged "$key"
+    return 3
+  fi
+  row=$(stored_row "$key")
+  if [[ -z $row ]]; then
+    if [[ -n $hold_keys && $staged != "$hold_keys/$key.png" ]]; then
+      mv -f -- "$staged" "$hold_keys/$key.png" || rm -f -- "$staged"
+    elif [[ -z $hold_keys ]]; then
+      rm -f -- "$staged"
+    fi
+    return 0
+  fi
+  if [[ $(jq -r '.summary == "Verification notification" and .body == "[redacted]"' <<< "$row" 2>/dev/null) == true ]]; then
+    drop_staged "$key"
+    drop_images "$key"
+    return 0
+  fi
   dest=$(copy_image "$staged" "$key" "image")
-  rm -f -- "$staged"
+  drop_staged "$key"
   [[ -n $dest ]] || return 3
   for file in "$archive" "$trash"; do
     have_key_in "$file" "$key" || continue
-    if jq -Rc --arg k "$key" 'fromjson? // empty | select(.key == $k)
-         | select(.summary == "Verification notification" and .body == "[redacted]")' "$file" 2>/dev/null | grep -q .; then
-      drop_images "$key"
-      return 0
-    fi
     if ! { jq -Rc --arg k "$key" --arg d "$dest" 'fromjson? // empty
              | if .key == $k and ((.image // "") == "") then .image = $d else . end' "$file" > "$file.tmp" 2>/dev/null \
            && mv -f -- "$file.tmp" "$file"; }; then
@@ -136,17 +209,34 @@ cmd_capture() {
   with_lock capture_one "$key" || rc=$?
   case $rc in
     0) ;;
-    2) die "nothing captured for $key" ;;
+    2) # A redacted row whose staged picture ingest already deleted: nothing to do.
+       [[ $(stored_row "$key" | jq -r '.summary == "Verification notification" and .body == "[redacted]"' 2>/dev/null) == true ]] || die "nothing captured for $key" ;;
     3) die "not a picture" ;;
     *) die "cannot write $store" ;;
   esac
 }
 
 # omapager housekeeping: a capture nobody claimed (a toast that was never
-# archived, e.g. silenced and ephemeral) is gone after a day.
+# archived, e.g. silenced and ephemeral) is gone after a day. Pictures an
+# older version left in captures/ before redaction was checked are moved to
+# the hold folder now (dropped without a tmpfs), so none stays in the store.
 prune_captures() {
   local f key
-  [[ -d $captures ]] && find "$captures" -maxdepth 1 -type f -name '*.png' -mmin +1440 -delete 2>/dev/null
+  if [[ -d $captures ]]; then
+    rm -rf -- "$captures/bus"
+    for f in "$captures"/.bus.*; do [[ -d $f && ! -L $f ]] && rm -rf -- "$f"; done
+    for f in "$captures"/*.png; do
+      if [[ -L $f ]]; then rm -f -- "$f"; continue; fi
+      [[ -f $f ]] || continue
+      key=$(basename -- "$f" .png)
+      if valid_key "$key" && [[ -n $hold_keys ]]; then
+        mv -f -- "$f" "$hold_keys/$key.png" 2>/dev/null || rm -f -- "$f"
+      else
+        rm -f -- "$f"
+      fi
+    done
+  fi
+  [[ -n $hold_keys && -d $hold_keys ]] && find "$hold_keys" -maxdepth 1 -type f -name '*.png' -mmin +1440 -delete 2>/dev/null
   prune_bus
   [[ -d $images ]] || return 0
   for f in "$images"/*-image.*; do

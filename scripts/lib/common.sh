@@ -145,3 +145,57 @@ clamp_limit() {
   (( limit > 500 )) && limit=500
   printf '%s' "$limit"
 }
+
+# Pictures that are not yet known to belong to a row that may keep one wait
+# here, in memory (tmpfs), never in the persistent store: bus pictures until
+# their row is archived, and `capture` pictures whose row is not archived
+# yet. Only a row that is archived and not redacted gets its picture copied
+# into images/. One folder per store, private to this user. Without a tmpfs
+# nothing is held, so such a picture is dropped rather than written to disk.
+# YANC_HOLD_ROOT names another tmpfs folder (tests).
+hold=""
+hold_bus=""
+hold_keys=""
+
+hold_tmpfs() {
+  local t
+  t=$(stat -f -c %T -- "$1" 2>/dev/null) || return 1
+  [[ $t == tmpfs || $t == ramfs ]]
+}
+
+# A folder of ours, not a symlink, that nobody else can enter.
+hold_private() {
+  local d=$1
+  [[ -d $d && ! -L $d && -O $d ]] || return 1
+  chmod 700 -- "$d" 2>/dev/null
+  [[ $(stat -c %a -- "$d" 2>/dev/null) == 700 ]]
+}
+
+hold_setup() {
+  local uid base id d
+  uid=$(id -u)
+  if [[ -n ${YANC_HOLD_ROOT:-} ]]; then
+    base=$YANC_HOLD_ROOT
+  elif [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR && -O $XDG_RUNTIME_DIR ]] && hold_tmpfs "$XDG_RUNTIME_DIR"; then
+    base=$XDG_RUNTIME_DIR/yoyo.notification-center
+  elif [[ -d /dev/shm ]] && hold_tmpfs /dev/shm; then
+    base=/dev/shm/yoyo.notification-center-$uid
+  else
+    return 0
+  fi
+  [[ -e $base ]] || mkdir -m 700 -- "$base" 2>/dev/null
+  hold_tmpfs "$base" || return 0
+  hold_private "$base" || return 0
+  id=$(printf '%s' "$store" | sha256sum | cut -c1-16)
+  d=$base/$id
+  [[ -e $d ]] || mkdir -m 700 -- "$d" 2>/dev/null
+  hold_private "$d" || return 0
+  for id in bus keys; do
+    [[ -e $d/$id ]] || mkdir -m 700 -- "$d/$id" 2>/dev/null
+    hold_private "$d/$id" || return 0
+  done
+  hold=$d
+  hold_bus=$d/bus
+  hold_keys=$d/keys
+}
+hold_setup

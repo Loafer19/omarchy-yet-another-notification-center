@@ -6,13 +6,16 @@
 # (one typed JSON object per message: text in a summary or body can never be
 # taken for another message, see bus.jq) and saves each inline picture
 # (image-data) or picture file (image-path)
-# as captures/bus/ID-SECONDS.png, ID being the server's notification id.
+# as ID-SECONDS.png in the hold folder (tmpfs, see common.sh), ID being the
+# server's notification id. Nothing waits in the persistent store: whether a
+# picture may be kept is known only once its row is archived, and a row that
+# is never archived (or never matched) leaves nothing on disk.
 # Ingest gives it to the archived row with that originalId (engine_finish);
 # a row already archived gets it at once and is printed, like `capture`.
 # Nothing but pictures is written; redacted secrets never keep one.
 # Sourced by backend.sh.
 
-bus_dir="$captures/bus"
+bus_dir=${hold_bus:-}
 bus_name=org.freedesktop.Notifications
 
 # The unique name that owns org.freedesktop.Notifications, or nothing.
@@ -69,19 +72,30 @@ bus_copy() {
   image_bounds_ok "$out"
 }
 
-# Give captures/bus/ID-SECONDS.png to the archived row with that originalId
-# (within 30 s of SECONDS) that has no picture yet; print the patched row.
-# Not archived yet: leave it for ingest.
+# Give the held bus picture ID-SECONDS.png to the archived row with that
+# originalId (within 30 s of SECONDS) that has no picture yet; print the
+# patched row. Not archived yet: leave it in the hold folder for ingest.
+# A redacted row gets nothing, and its picture is deleted.
 bus_attach() {
-  local id=$1 secs=$2 file=$3 key
-  [[ -f $file ]] || return 0
-  key=$(jq -Rr --argjson id "$id" --argjson s "$secs" 'fromjson? // empty
+  local id=$1 secs=$2 file=$3 row key
+  [[ -f $file && ! -L $file ]] || return 0
+  row=$(jq -Rrc --argjson id "$id" --argjson s "$secs" 'fromjson? // empty
           | select((.oid // 0) == $id and ((.image // "") == "")
-                   and (((.timestamp // 0) / 1000) - $s | fabs) <= 30) | .key' \
+                   and (((.timestamp // 0) / 1000) - $s | fabs) <= 30)' \
           "$archive" "$trash" 2>/dev/null | tail -n 1)
+  [[ -n $row ]] || return 0
+  key=$(jq -r '.key // ""' <<< "$row" 2>/dev/null)
   valid_key "$key" || return 0
-  mv -f -- "$file" "$captures/$key.png" || return 0
-  capture_one "$key" || true
+  if [[ $(jq -r '.summary == "Verification notification" and .body == "[redacted]"' <<< "$row" 2>/dev/null) == true ]]; then
+    rm -f -- "$file"
+    drop_images "$key"
+    return 0
+  fi
+  if [[ -n $hold_keys ]] && mv -f -- "$file" "$hold_keys/$key.png"; then
+    capture_one "$key" || true
+  else
+    rm -f -- "$file"
+  fi
 }
 
 # For engine_finish: the bus picture of originalId ID near SECONDS, if any.
@@ -101,7 +115,7 @@ bus_claim() {
 # A picture nobody claimed (a transient toast, a sender that never got an
 # id) is gone after ten minutes.
 prune_bus() {
-  [[ -d $bus_dir ]] && find "$bus_dir" -maxdepth 1 -type f -mmin +10 -delete 2>/dev/null
+  [[ -n $bus_dir && -d $bus_dir ]] && find "$bus_dir" -maxdepth 1 -type f -mmin +10 -delete 2>/dev/null
   return 0
 }
 
@@ -140,6 +154,7 @@ bus_trim() {
 # bus/ keeps the newest bus_dir_max pictures.
 bus_trim_dir() {
   local f
+  [[ -n $bus_dir && -d $bus_dir ]] || return 0
   while IFS= read -r f; do rm -f -- "$bus_dir/$f"; done < <(
     find "$bus_dir" -maxdepth 1 -type f -name '[0-9]*-[0-9]*.png' -printf '%T@ %f\n' 2>/dev/null \
       | sort -rn | tail -n +"$(( bus_dir_max + 1 ))" | cut -d' ' -f2-)
@@ -213,14 +228,17 @@ cmd_bus() {
   command -v busctl >/dev/null 2>&1 || die "busctl (systemd) is not installed"
   command -v dbus-send >/dev/null 2>&1 || die "dbus-send is not installed"
   command -v jq >/dev/null 2>&1 || die "jq is not installed"
-  mkdir -p "$bus_dir" && chmod 700 "$captures" "$bus_dir" 2>/dev/null
   local self=$BASHPID parent owner scratch
+  # Pictures an older version left in the store before redaction was checked.
+  rm -rf -- "$captures/bus"
+  for scratch in "$captures"/.bus.*; do [[ -d $scratch && ! -L $scratch ]] && rm -rf -- "$scratch"; done
+  [[ -n $hold ]] || die "no tmpfs for pictures (XDG_RUNTIME_DIR or /dev/shm)"
   local -a deathsig=() spool=(awk)
   # mawk reads a pipe in blocks and sits on a short line; interactive is its
   # line-at-a-time mode (gawk and the others do not need it)
   awk -W version 2>&1 | grep -q mawk && spool=(awk -W interactive)
   parent=$(ps -o ppid= -p "$self" 2>/dev/null | tr -d ' ')
-  scratch=$(mktemp -d "$captures/.bus.XXXXXX") || die "cannot write $store"
+  scratch=$(mktemp -d "$hold/.bus.XXXXXX") || die "cannot write $store"
   if [[ -z ${YANC_NO_PDEATHSIG:-} ]] && command -v setpriv >/dev/null 2>&1 \
     && setpriv --pdeathsig TERM true 2>/dev/null; then
     deathsig=(setpriv --pdeathsig TERM --)
