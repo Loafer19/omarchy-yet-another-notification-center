@@ -18,7 +18,9 @@ expect() { if [[ $2 == "$3" ]]; then ok "$1"; else no "$1" "got: $2 | want: $3";
 
 OWNER=:1.5
 MAX=4194304
-parse() { jq -nr --arg owner "$OWNER" --argjson max "$MAX" -f "$plugin/scripts/lib/bus.jq"; }
+raw_parse() { jq -nr --arg owner "$OWNER" --argjson max "$MAX" -f "$plugin/scripts/lib/bus.jq"; }
+# Picture events; replacement and fingerprint events are covered by revisions.sh.
+parse() { raw_parse | awk -F '	' '$1 != "META" && $1 != "REPL"'; }
 
 # notify SENDER COOKIE TIME_US BODY HINTS_JSON -> one busctl line
 notify() {
@@ -114,7 +116,10 @@ mkdir -p "$captures"
 # shellcheck source=../scripts/lib/images.sh
 . "$lib/images.sh"
 # shellcheck source=../scripts/lib/bus.sh
+. "$lib/picture-match.sh"
+# shellcheck source=../scripts/lib/bus.sh
 . "$lib/bus.sh"
+hold_meta=$tmp/meta; mkdir -p "$hold_meta"
 hexf() { printf '%s' "$2" > "$tmp/$1.hex"; echo "$tmp/$1.hex"; }
 rgba8=010203ff040506ff
 expect "bus_png: more rows than the file has" "$(bus_png "$(hexf a "$rgba8")" 2 2 8 true 8 4 "$tmp/o.png"; echo $?)" "1"
@@ -180,7 +185,17 @@ bus_attach() { attached+=("$1:$2:${3##*/}"); }
 bus_png() { [[ $2 == 99 ]] && return 1; printf 'png' > "${8}"; }   # width 99 = unconvertible
 bus_copy() { printf 'png' > "$2"; }
 now=$(date +%s)
-run_loop() { exec 4< "$tmp/events"; bus_loop "$$" "" "$scratch" 2>/dev/null; local rc=$?; exec 4<&-; return $rc; }
+run_loop() {
+  while IFS= read -r event; do
+    case $event in
+      PIC$'\t'*|PATH$'\t'*)
+        IFS=$'\t' read -r ev_kind ev_sender ev_cookie _ <<< "$event"
+        printf 'META\t%s\t%s\t%s\n' "$ev_sender" "$ev_cookie" '["app","Summary","plain"]' ;;
+    esac
+    printf '%s\n' "$event"
+  done < "$tmp/events" > "$tmp/events.meta"
+  exec 4< "$tmp/events.meta"; bus_loop "$$" "" "$scratch" 2>/dev/null; local rc=$?; exec 4<&-; return $rc;
+}
 ev() { printf '%s\n' "$@"; }
 mk() { : > "$scratch/$1.hex"; echo "$scratch/$1.hex"; }
 # 20 pictures nobody answers: the list stays at its cap, the files of the dropped ones go

@@ -13,9 +13,13 @@ ingest_file() {
     return 0
   fi
   legacy_file_ok "$file" || return 0
+  # Use one snapshot for the redaction decision, the pictures and the entry.
+  local legacy_snapshot
+  legacy_snapshot=$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' "$file" 2>/dev/null) || return 0
+  [[ -n $legacy_snapshot ]] || return 0
   legacy_pictures "$file" "$key"
   entry=$(jq -c --arg key "$key" --arg appIcon "$icon_copy" --arg image "$image_copy" \
-      --arg preview "$preview_copy" -f "$lib/legacy-entry.jq" "$file" 2>/dev/null) || return 0
+      --arg preview "$preview_copy" -f "$lib/legacy-entry.jq" <<< "$legacy_snapshot" 2>/dev/null) || return 0
   [[ -n $entry ]] || return 0
 
   printf '%s\n' "$entry" >> "$archive"
@@ -32,12 +36,16 @@ legacy_file_ok() {
 }
 
 # Copies the pictures of notification FILE for KEY into the store and sets
-# the caller's icon_copy, image_copy and preview_copy.
 legacy_pictures() {
-  local file=$1 key=$2 app_icon image_src exec_src file_src
-  app_icon=$(jq -r '.appIcon // ""' "$file")
-  image_src=$(jq -r '.image // ""' "$file")
-  exec_src=$(jq -c '.execArgv // .exec // empty' "$file" 2>/dev/null || true)
+  local file=$1 key=$2 data="" app_icon image_src exec_src file_src
+  if [[ -n ${legacy_snapshot:-} ]]; then data=$legacy_snapshot; else data=$(cat -- "$file"); fi
+  if [[ $(jq -r 'type == "object" and .summary == "Verification notification" and (.body == "[redacted]" or .bodyLine == "[redacted]")' <<< "$data" 2>/dev/null) != false ]]; then
+    drop_images "$key"
+    return 0
+  fi
+  app_icon=$(jq -r '.appIcon // ""' <<< "$data")
+  image_src=$(jq -r '.image // ""' <<< "$data")
+  exec_src=$(jq -c '.execArgv // .exec // empty' <<< "$data" 2>/dev/null || true)
   if is_path "$app_icon"; then
     icon_copy=$(copy_image "$app_icon" "$key" "appIcon")
   else

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.8.2
+
+Security: notification pictures are saved only when the redaction decision for the exact notification revision is known. Follow-up to the marketplace review (omacom/omarchy-plugin-marketplace#20435, Medium). Thanks to @HANCORE-linux.
+
+- Bus pictures: each picture is tied to a fingerprint of the app, summary and body of the Notify call it came with. Sharing a notification ID and being within 30 seconds is no longer enough. Replacements invalidate pictures that are still waiting, and pictures with missing fingerprints or ambiguous matches are dropped.
+- Ingest and `capture`: the current live and history records are checked together with the archived and trashed records, because Omapager can replace a notification in place. Pictures whose notification is not yet known wait only on tmpfs.
+- Omarchy 4.0: redacted notifications no longer save pictures, icons or previews either.
+- Update, then restart the shell once so the bus helper restarts with this version.
+- Tests: `tests/revisions.sh` covers replacement notifications in both arrival orders, ambiguous matches, keyed captures and legacy notifications.
+
 ## v1.8.1
 
 Security: notification pictures are no longer written to the persistent store before redaction is checked. Reported in the marketplace review of 1.8.0 (omacom/omarchy-plugin-marketplace#20435, Medium). Thanks to @HANCORE-linux.

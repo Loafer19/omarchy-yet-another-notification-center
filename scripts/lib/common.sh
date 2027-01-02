@@ -156,6 +156,7 @@ clamp_limit() {
 hold=""
 hold_bus=""
 hold_keys=""
+hold_meta=""
 
 hold_tmpfs() {
   local t
@@ -190,12 +191,13 @@ hold_setup() {
   d=$base/$id
   [[ -e $d ]] || mkdir -m 700 -- "$d" 2>/dev/null
   hold_private "$d" || return 0
-  for id in bus keys; do
+  for id in bus keys meta; do
     [[ -e $d/$id ]] || mkdir -m 700 -- "$d/$id" 2>/dev/null
     hold_private "$d/$id" || return 0
   done
   hold=$d
   hold_bus=$d/bus
   hold_keys=$d/keys
+  hold_meta=$d/meta
 }
 hold_setup

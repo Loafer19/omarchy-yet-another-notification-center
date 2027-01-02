@@ -25,6 +25,9 @@ def redacted: .summary == "Verification notification" and .body == "[redacted]";
 reduce inputs as $r ({k: ($have | map({(.): true}) | add // {}), out: []};
   if .k[$r.key] then . else .k[$r.key] = true | .out += [$r] end)
 | .out[]
+| [((.app // "") | tostring), ((.summary // "") | tostring),
+   (if ((.rawBody // "") | tostring) != "" then (.rawBody | tostring) else ((.body // "") | tostring) end)] as $content
+| ((.bodyLine // "") | tostring) as $bodyline
 | (if redacted then "" else link end) as $link
 | ((.execArgv // "") | if type == "string" then . elif type == "array" then tojson else "" end) as $exec
 | {
@@ -47,3 +50,5 @@ reduce inputs as $r ({k: ($have | map({(.): true}) | add // {}), out: []};
   }
 | if $link != "" then .link = $link else . end
 | ._exec = $exec
+| ._content = ($content | tojson)
+| ._bodyLine = $bodyline

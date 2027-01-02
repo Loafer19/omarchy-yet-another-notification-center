@@ -7,8 +7,10 @@
 #   PATH  SENDER COOKIE SECONDS PATH   (the image-path hint, a local file)
 #   ID    DESTINATION REPLY_COOKIE ID  (the server's answer to a Notify)
 #   OWNER                              (org.freedesktop.Notifications changed hands)
-# Only pictures leave here: summary, body and the other hints are never
-# printed. An inline picture is checked before anything is converted: 8 bits,
+# META carries the Notify content through the internal pipe; the helper hashes
+# it immediately and keeps only that fingerprint on tmpfs to identify the
+# notification revision. REPL invalidates held pictures when a call replaces
+# an existing notification, even if the replacement has no picture. An inline picture is checked before anything is converted: 8 bits,
 # 3 (RGB) or 4 (RGBA) channels, at most 4096 px a side, a rowstride that is
 # the row plus a little padding, and a byte count that fits the rows and
 # stays under $max; anything else is not a picture (its image-path hint may
@@ -52,9 +54,18 @@ inputs | select(type == "object") | . as $m
     | (first(("image-data", "image_data", "icon_data") as $k | hint($hints; $k; "(iiibiiay)") | picture($max)) // null) as $pic
     | (first(("image-path", "image_path") as $k | hint($hints; $k; "s") | select(type == "string") | localpath) // null) as $path
     | ((($m["timestamp-realtime"] // 0) / 1000000) | floor) as $secs
-    | if $pic != null then ["PIC", $m.sender, ($m.cookie | tostring), ($secs | tostring)] + ($pic | map(tostring))
-      elif $path != null then ["PATH", $m.sender, ($m.cookie | tostring), ($secs | tostring), $path]
-      else empty end
+    | (if ($m.payload.data[1] | int) and $m.payload.data[1] > 0
+         then ["REPL", ($m.payload.data[1] | tostring)] else empty end),
+      (if $pic != null or $path != null then
+         ["META", $m.sender, ($m.cookie | tostring),
+           ([$m.payload.data[0], $m.payload.data[3], $m.payload.data[4]]
+            | map(if type == "string" then . else "" end)
+            | .[0] = .[0][0:256] | .[1] = .[1][0:2048] | .[2] = .[2][0:32768]
+            | tojson)]
+       else empty end),
+      (if $pic != null then ["PIC", $m.sender, ($m.cookie | tostring), ($secs | tostring)] + ($pic | map(tostring))
+       elif $path != null then ["PATH", $m.sender, ($m.cookie | tostring), ($secs | tostring), $path]
+       else empty end)
   elif $m.type == "method_return" and $m.sender == $owner and ($m.payload.type // "") == "u"
        and ($m.destination | type) == "string" and ($m.reply_cookie | int) and ($m.payload.data[0] | int) then
     ["ID", $m.destination, ($m.reply_cookie | tostring), ($m.payload.data[0] | tostring)]

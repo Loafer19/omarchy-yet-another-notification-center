@@ -10,6 +10,7 @@ bash tests/backend.sh
 bash tests/bus.sh
 bash tests/bus-e2e.sh
 bash tests/redaction.sh
+bash tests/revisions.sh
 bash tests/prune.sh
 bash tests/autohide.sh
 bash tests/omapager.sh

@@ -76,8 +76,8 @@ sleep 1.5
 n=100
 send() { # send SUMMARY BODY HINTS: the archive row first (the server answers 101, 102, ...)
   n=$((n + 1))
-  printf '{"key":"k%d","oid":%d,"timestamp":%d,"summary":"%s","body":"b","image":""}\n' \
-    "$n" "$n" "$(( $(date +%s) * 1000 ))" "$1" >> "$tmp/store/archive.jsonl"
+  jq -nc --arg k "k$n" --argjson n "$n" --argjson t "$(( $(date +%s) * 1000 ))" --arg s "$1" --arg b "$2" \
+    '{key:$k,oid:$n,timestamp:$t,app:"test",summary:$s,body:$b,image:""}' >> "$tmp/store/archive.jsonl"
   gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
     --method org.freedesktop.Notifications.Notify test 0 "" "$1" "$2" '[]' "$3" 0 > /dev/null
 }

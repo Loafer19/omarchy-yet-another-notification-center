@@ -40,38 +40,57 @@ engine_redacted() {
 # Finish one new omapager entry (compact JSON with _exec): attach the picture
 # saved off the bus (or captured under its key) and a screenshot preview from
 # the click command, like 4.0; a redacted placeholder keeps no picture at all.
-# The row is known here, so this is where redaction is decided: a picture
-# goes from the hold folder into images/ only for a row that is not redacted.
 engine_finish() {
-  local line=$1 key summary body exec image="" preview="" file_src oid secs bus staged
+  local line=$1 key summary body exec image="" preview="" file_src oid secs bus staged hash="" action current
   key=$(jq -r '.key' <<< "$line" 2>/dev/null) || return 0
   summary=$(jq -r '.summary' <<< "$line" 2>/dev/null)
   body=$(jq -r '.body' <<< "$line" 2>/dev/null)
   oid=$(jq -r '.oid // 0' <<< "$line" 2>/dev/null)
   secs=$(jq -r '((.timestamp // 0) / 1000 | floor)' <<< "$line" 2>/dev/null)
-  bus=$(bus_claim "$oid" "${secs:-0}")
+  if [[ $oid =~ ^[0-9]+$ ]] && (( oid > 0 )) && ! engine_redacted "$summary" "$body"; then
+    hash=$(jq -r '._content // empty' <<< "$line" 2>/dev/null | picture_hash)
+    line=$(jq -c --arg h "$hash" '._pictureHash = $h' <<< "$line" 2>/dev/null)
+  fi
+  bus=$(bus_claim "$oid" "${secs:-0}" "$line")
   staged=$(held_capture "$key")
-  if engine_redacted "$summary" "$body"; then
+  action=$(picture_key_action "$key" "$line")
+  if engine_redacted "$summary" "$body" || [[ $action == redacted ]]; then
     drop_images "$key"
-    [[ -n $bus ]] && rm -f -- "$bus"
+    [[ -n $bus ]] && bus_delete "$bus"
     drop_staged "$key"
+    hash=""
+  elif [[ $action != match ]]; then
+    [[ -n $bus ]] && bus_delete "$bus"
+    drop_staged "$key"
+    drop_images "$key"
+    hash="refused"
   else
-    if [[ -z $staged ]]; then staged=$bus; else [[ -n $bus ]] && rm -f -- "$bus"; fi
+    if [[ -z $staged ]]; then staged=$bus; else [[ -n $bus ]] && bus_delete "$bus"; fi
     if [[ -n $staged ]] && valid_key "$key"; then
       copy_image "$staged" "$key" "image" > /dev/null
       drop_staged "$key"
-      [[ $staged == "$bus" ]] && rm -f -- "$bus"
+      [[ $staged == "$bus" ]] && bus_delete "$bus"
     fi
     image=$(captured_image "$key")
     exec=$(jq -r '._exec // ""' <<< "$line" 2>/dev/null)
     if [[ -n $exec ]] && previews_enabled; then
-      file_src=$(preview_source "$exec")
-      [[ -n $file_src ]] && preview=$(copy_image "$file_src" "$key" "preview")
+      # The click command must still belong to this same notification revision.
+      current=$({ engine_rows "$engine_history" newest-first; engine_rows "$engine_live" oldest-first; } \
+        | jq -sc --arg k "$key" --arg e "$exec" '
+          all(.[]; if .key == $k then
+            ((.execArgv // "") | if type == "string" then . elif type == "array" then tojson else "" end) == $e
+          else true end)' 2>/dev/null)
+      if [[ $current == true && $(picture_key_action "$key" "$line") == match ]]; then
+        file_src=$(preview_source "$exec")
+        [[ -n $file_src ]] && preview=$(copy_image "$file_src" "$key" "preview")
+      fi
     fi
   fi
-  jq -c --arg image "$image" --arg preview "$preview" \
-    'del(._exec) | .image = $image | .preview = $preview' \
-    <<< "$line" 2>/dev/null || jq -c 'del(._exec)' <<< "$line"
+  jq -c --arg image "$image" --arg preview "$preview" --arg hash "$hash" \
+    'del(._exec, ._content, ._bodyLine, ._pictureHash)
+     | .image = $image | .preview = $preview
+     | if $hash != "" then .pictureHash = $hash else . end' \
+    <<< "$line" 2>/dev/null || jq -c 'del(._exec, ._content, ._bodyLine, ._pictureHash)' <<< "$line"
 }
 
 # Where a picture staged under KEY waits: the hold folder, or captures/ in
@@ -135,7 +154,11 @@ engine_known_keys() {
 ingest_engine() {
   local rows new line done_lines=""
   rows=$( { engine_rows "$engine_history" newest-first; engine_rows "$engine_live" oldest-first; } )
-  [[ -n $rows ]] || { : > "$ledger"; return 0; }
+  if [[ -z $rows ]]; then
+    : > "$ledger"
+    bus_reconcile
+    return 0
+  fi
   new=$(printf '%s\n' "$rows" | jq -nc --slurpfile have <(engine_known_keys) \
       -f "$lib/omapager-rows.jq") || return 1
   if [[ -n $new ]]; then
@@ -152,7 +175,19 @@ ingest_engine() {
   if ! { printf '%s\n' "$rows" | jq -r '.key' > "$ledger.tmp" 2>/dev/null && mv -f "$ledger.tmp" "$ledger"; }; then
     rm -f "$ledger.tmp"
   fi
+  picture_remove_redacted "$rows"
   [[ -n $new ]] && printf '%s\n' "$new"
+  bus_reconcile
+  return 0
+}
+
+# Discard staged captures for notifications that are now redacted.
+picture_remove_redacted() {
+  local key
+  while IFS= read -r key; do
+    valid_key "$key" || continue
+    drop_staged "$key"
+  done < <(printf '%s\n' "$1" | jq -r 'select(.summary == "Verification notification" and (.body == "[redacted]" or .bodyLine == "[redacted]")) | .key')
   return 0
 }
 
@@ -172,6 +207,21 @@ capture_one() {
     return 3
   fi
   row=$(stored_row "$key")
+  local action
+  action=$(picture_key_action "$key")
+  if [[ $action == redacted ]]; then
+    drop_staged "$key"
+    drop_images "$key"
+    return 0
+  fi
+  if [[ $action == drop ]]; then
+    drop_staged "$key"
+    return 0
+  fi
+  if [[ -n $hold_keys && -f $hold_keys/$key.png && -f $captures/$key.png ]]      && ! cmp -s -- "$hold_keys/$key.png" "$captures/$key.png"; then
+    drop_staged "$key"
+    return 0
+  fi
   if [[ -z $row ]]; then
     if [[ -n $hold_keys && $staged != "$hold_keys/$key.png" ]]; then
       mv -f -- "$staged" "$hold_keys/$key.png" || rm -f -- "$staged"
@@ -180,7 +230,7 @@ capture_one() {
     fi
     return 0
   fi
-  if [[ $(jq -r '.summary == "Verification notification" and .body == "[redacted]"' <<< "$row" 2>/dev/null) == true ]]; then
+  if [[ $(jq -r '.summary == "Verification notification" and (.body == "[redacted]" or .bodyLine == "[redacted]")' <<< "$row" 2>/dev/null) == true ]]; then
     drop_staged "$key"
     drop_images "$key"
     return 0
@@ -230,6 +280,10 @@ prune_captures() {
       [[ -f $f ]] || continue
       key=$(basename -- "$f" .png)
       if valid_key "$key" && [[ -n $hold_keys ]]; then
+        if [[ -e $hold_keys/$key.png ]] && ! cmp -s -- "$f" "$hold_keys/$key.png"; then
+          drop_staged "$key"
+          continue
+        fi
         mv -f -- "$f" "$hold_keys/$key.png" 2>/dev/null || rm -f -- "$f"
       else
         rm -f -- "$f"

@@ -23,6 +23,8 @@ command -v jq >/dev/null 2>&1 || die "jq is not installed"
 [[ -f $defaults_js ]] || die "defaults.js is missing"
 # shellcheck source=lib/images.sh
 . "$lib/images.sh"
+# shellcheck source=lib/picture-match.sh
+. "$lib/picture-match.sh"
 # shellcheck source=lib/legacy.sh
 . "$lib/legacy.sh"
 # shellcheck source=lib/omapager.sh

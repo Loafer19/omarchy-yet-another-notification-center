@@ -340,9 +340,12 @@ expect "every history and live row archived once" "$(wc -l < "$a")" 11
 expect "oldest first (history reversed, then live)" "$(jq -r .key "$a" | paste -sd' ')" \
   "nmvo4b91g11 nmvozwuon1 nmvp0h2bc5 nmvp105ca7 nmvp10elc9 nmvp1dkmza nmvp1dn8xb nmvp2hef8e nmvp4z4h67 nmvp5a1b2c nmvp5a3d4e"
 expect "ts (s) -> timestamp (ms)" "$(jq -r 'select(.key == "nmvp1dn8xb") | .timestamp' "$a")" 1793005833201
-expect "fields as the 4.0 path writes them" "$(jq -c 'select(.key == "nmvp10elc9")' "$a")" \
+expect "fields as the 4.0 path writes them" "$(jq -c 'select(.key == "nmvp10elc9") | del(.pictureHash)' "$a")" \
   "$(jq -nc --arg g "$(jq -r '.[] | select(.key == "nmvp10elc9") | .glyph' "$fx/history.json")" \
     '{key:"nmvp10elc9",app:"omarchy-action",appIcon:"battery-caution",summary:"Fixture summary 5",body:"Fixture body 5",image:"",preview:"",file:"",glyph:$g,urgency:1,oid:9,timestamp:1793005215456}')"
+expect "omapager entry keeps the fingerprint of its original content" \
+  "$(jq -r 'select(.key == "nmvp10elc9") | .pictureHash' "$a")" \
+  "$(jq -nc '["omarchy-action","Fixture summary 5","Fixture body 5"]' | sha256sum | cut -d' ' -f1)"
 expect "urgencies kept (low / critical)" "$(jq -r 'select(.key == "nmvp2hef8e" or .key == "nmvo4b91g11") | .urgency' "$a" | paste -sd' ')" "2 0"
 expect "a screenshot's click command gives a preview, as on 4.0" \
   "$(jq -r 'select(.key == "nmvp0h2bc5") | .preview' "$a")" "file://$o/store/images/nmvp0h2bc5-preview.png"

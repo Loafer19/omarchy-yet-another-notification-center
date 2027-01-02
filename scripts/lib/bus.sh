@@ -72,50 +72,168 @@ bus_copy() {
   image_bounds_ok "$out"
 }
 
-# Give the held bus picture ID-SECONDS.png to the archived row with that
-# originalId (within 30 s of SECONDS) that has no picture yet; print the
-# patched row. Not archived yet: leave it in the hold folder for ingest.
-# A redacted row gets nothing, and its picture is deleted.
-bus_attach() {
-  local id=$1 secs=$2 file=$3 row key
-  [[ -f $file && ! -L $file ]] || return 0
-  row=$(jq -Rrc --argjson id "$id" --argjson s "$secs" 'fromjson? // empty
-          | select((.oid // 0) == $id and ((.image // "") == "")
-                   and (((.timestamp // 0) / 1000) - $s | fabs) <= 30)' \
-          "$archive" "$trash" 2>/dev/null | tail -n 1)
-  [[ -n $row ]] || return 0
-  key=$(jq -r '.key // ""' <<< "$row" 2>/dev/null)
-  valid_key "$key" || return 0
-  if [[ $(jq -r '.summary == "Verification notification" and .body == "[redacted]"' <<< "$row" 2>/dev/null) == true ]]; then
-    rm -f -- "$file"
-    drop_images "$key"
+bus_picture_hash() {
+  local meta hash=""
+  [[ -n ${hold_meta:-} ]] || return 0
+  meta="$hold_meta/${1##*/}.sha256"
+  [[ -f $meta && ! -L $meta ]] && IFS= read -r hash < "$meta"
+  [[ $hash =~ ^[0-9a-f]{64}$ ]] && printf '%s' "$hash"
+  return 0
+}
+
+bus_delete() {
+  local f
+  for f in "$@"; do
+    [[ -n $f ]] || continue
+    rm -f -- "$f"
+    [[ -n ${hold_meta:-} ]] && rm -f -- "$hold_meta/${f##*/}.sha256"
+  done
+  return 0
+}
+
+# Forget held pictures superseded by a replacement notification.
+bus_invalidate() {
+  local id=$1 f
+  [[ -n $bus_dir && $id =~ ^[0-9]+$ ]] || return 0
+  for f in "$bus_dir/$id"-*.png; do
+    [[ -e $f || -L $f ]] || continue
+    bus_delete "$f"
+  done
+  return 0
+}
+
+# Put a picture whose server ID just arrived into memory and try to attach it.
+# Two unanswered pictures for one ID are ambiguous: keep neither.
+bus_publish() {
+  local id=$1 secs=$2 incoming=$3 hash=$4 f out count=0
+  out="$bus_dir/$id-$secs.png"
+  for f in "$bus_dir/$id"-*.png; do
+    [[ -e $f || -L $f ]] && count=$((count + 1))
+  done
+  if (( count > 0 )); then
+    bus_invalidate "$id"
+    rm -f -- "$incoming"
     return 0
   fi
-  if [[ -n $hold_keys ]] && mv -f -- "$file" "$hold_keys/$key.png"; then
-    capture_one "$key" || true
+  [[ -n ${hold_meta:-} && $hash =~ ^[0-9a-f]{64}$ ]] || { rm -f -- "$incoming"; return 0; }
+  if ! printf '%s\n' "$hash" > "$hold_meta/${out##*/}.sha256"; then
+    bus_delete "$out"
+    rm -f -- "$incoming"
+    return 0
+  fi
+  if mv -f -- "$incoming" "$out" 2>/dev/null; then
+    bus_attach "$id" "$secs" "$out"
+    bus_trim_dir
   else
-    rm -f -- "$file"
+    bus_delete "$out"
+    rm -f -- "$incoming"
   fi
 }
 
-# For engine_finish: the bus picture of originalId ID near SECONDS, if any.
-bus_claim() {
-  local id=$1 secs=$2 f t
-  [[ $id =~ ^[0-9]+$ ]] && (( id > 0 )) || return 0
+# Attach a bus picture only to the one archived revision whose content is
+# exactly that of the Notify call. No decision yet: leave it on tmpfs.
+bus_attach() {
+  local id=$1 secs=$2 file=$3 hash decision action key f dest count=0 patched=""
+  [[ -f $file && ! -L $file ]] || { bus_delete "$file"; return 0; }
+  hash=$(bus_picture_hash "$file")
+  [[ -n $hash ]] || { bus_delete "$file"; return 0; }
   for f in "$bus_dir/$id"-*.png; do
-    [[ -f $f && ! -L $f ]] || continue
-    t=${f##*-}; t=${t%.png}
-    [[ $t =~ ^[0-9]+$ ]] || continue
-    (( t - secs <= 30 && secs - t <= 30 )) || continue
-    printf '%s' "$f"
-    return 0
+    [[ -e $f || -L $f ]] && count=$((count + 1))
   done
+  if (( count > 1 )); then bus_invalidate "$id"; bus_delete "$file"; return 0; fi
+  decision=$(picture_decision attach "$id" "$secs" "" "$hash")
+  action=$(jq -r '.action' <<< "$decision" 2>/dev/null)
+  [[ $action == wait ]] && return 0
+  if [[ $action != match ]]; then bus_delete "$file"; return 0; fi
+  key=$(jq -r '.key // ""' <<< "$decision" 2>/dev/null)
+  valid_key "$key" || { bus_delete "$file"; return 0; }
+  # Never overwrite a picture already saved or staged for this key.
+  if [[ -n $(captured_image "$key") || -n $(staged_capture "$key") ]]; then
+    bus_delete "$file"
+    return 0
+  fi
+  dest=$(copy_image "$file" "$key" image)
+  bus_delete "$file"
+  [[ -n $dest ]] || return 0
+  for f in "$archive" "$trash"; do
+    have_key_in "$f" "$key" || continue
+    if ! { jq -Rc --arg k "$key" --arg d "$dest" 'fromjson? // empty
+             | if .key == $k and ((.image // "") == "") then .image = $d else . end' "$f" > "$f.tmp" 2>/dev/null \
+           && mv -f -- "$f.tmp" "$f"; }; then
+      rm -f -- "$f.tmp"
+      drop_images "$key"
+      return 1
+    fi
+    [[ $f == "$archive" ]] && patched=$(jq -Rc --arg k "$key" 'fromjson? // empty | select(.key == $k)' "$archive" 2>/dev/null | head -n 1)
+  done
+  [[ -n $patched ]] && printf '%s\n' "$patched"
+  return 0
+}
+
+# For engine_finish: only the picture of the exact notification being archived.
+bus_claim() {
+  local id=$1 secs=$2 line=${3:-} f t hash decision action
+  local -a found=()
+  [[ $id =~ ^[0-9]+$ ]] && (( id > 0 )) || return 0
+  [[ -n $bus_dir ]] || return 0
+  for f in "$bus_dir/$id"-*.png; do
+    [[ -e $f || -L $f ]] || continue
+    found+=("$f")
+  done
+  (( ${#found[@]} > 0 )) || return 0
+  if (( ${#found[@]} > 1 )); then bus_delete "${found[@]}"; return 0; fi
+  f=${found[0]}
+  [[ -f $f && ! -L $f ]] || { bus_delete "$f"; return 0; }
+  t=${f##*-}; t=${t%.png}
+  hash=$(bus_picture_hash "$f")
+  if [[ ! $t =~ ^[0-9]+$ || -z $hash || -z $line ]]; then bus_delete "$f"; return 0; fi
+  decision=$(picture_decision ingest "$id" "$t" "$(jq -r '.key' <<< "$line")" "$hash" "$line")
+  action=$(jq -r '.action' <<< "$decision" 2>/dev/null)
+  case $action in
+    match) printf '%s' "$f" ;;
+    wait) ;;
+    *) bus_delete "$f" ;;
+  esac
+  return 0
+}
+
+# Recheck held pictures after Omapager changes a notification, including an
+# in-place replacement whose key was already archived.
+bus_reconcile() {
+  local f name id secs hash decision action
+  [[ -n $bus_dir && -d $bus_dir ]] || return 0
+  for f in "$bus_dir"/*.png; do
+    [[ -e $f || -L $f ]] || continue
+    name=${f##*/}
+    id=${name%%-*}; secs=${name#*-}; secs=${secs%.png}
+    hash=$(bus_picture_hash "$f")
+    if [[ ! -f $f || -L $f || ! $id =~ ^[0-9]+$ || ! $secs =~ ^[0-9]+$ || -z $hash ]]; then
+      bus_delete "$f"; continue
+    fi
+    decision=$(picture_decision attach "$id" "$secs" "" "$hash")
+    action=$(jq -r '.action' <<< "$decision" 2>/dev/null)
+    case $action in
+      match) bus_attach "$id" "$secs" "$f" ;;
+      wait) ;;
+      *) bus_delete "$f" ;;
+    esac
+  done
+  return 0
 }
 
 # A picture nobody claimed (a transient toast, a sender that never got an
 # id) is gone after ten minutes.
 prune_bus() {
   [[ -n $bus_dir && -d $bus_dir ]] && find "$bus_dir" -maxdepth 1 -type f -mmin +10 -delete 2>/dev/null
+  if [[ -n ${hold_meta:-} && -d $hold_meta ]]; then
+    local f name
+    for f in "$hold_meta"/*.sha256; do
+      [[ -e $f || -L $f ]] || continue
+      name=${f##*/}; name=${name%.sha256}
+      [[ -f $bus_dir/$name ]] || rm -f -- "$f"
+    done
+  fi
+  [[ -n $hold ]] && find "$hold" -maxdepth 1 -type d -name '.match.*' -mmin +10 -exec rm -rf -- {} + 2>/dev/null
   return 0
 }
 
@@ -130,7 +248,7 @@ bus_forget() {
   local key=$1 rest
   rest=${pending[$key]:-}
   [[ -n $rest ]] && rm -f -- "$scratch/${rest#*|}.png"
-  unset "pending[$key]"
+  unset "pending[$key]" "pending_hash[$key]"
   local -a keep=()
   local k
   for k in "${order[@]}"; do [[ $k == "$key" ]] || keep+=("$k"); done
@@ -155,7 +273,7 @@ bus_trim() {
 bus_trim_dir() {
   local f
   [[ -n $bus_dir && -d $bus_dir ]] || return 0
-  while IFS= read -r f; do rm -f -- "$bus_dir/$f"; done < <(
+  while IFS= read -r f; do bus_delete "$bus_dir/$f"; done < <(
     find "$bus_dir" -maxdepth 1 -type f -name '[0-9]*-[0-9]*.png' -printf '%T@ %f\n' 2>/dev/null \
       | sort -rn | tail -n +"$(( bus_dir_max + 1 ))" | cut -d' ' -f2-)
   return 0
@@ -163,7 +281,8 @@ bus_trim_dir() {
 
 bus_loop() {
   local self=$1 parent=$2 scratch=$3 check=${YANC_WATCH_CHECK:-5}
-  local -A pending=()
+  local -A pending=() pending_hash=()
+  local incoming_hash="" meta_call="" use_hash=""
   local -a order=()
   local rc kind a b c d e f g h i j out now_parent id
   while true; do
@@ -178,6 +297,21 @@ bus_loop() {
     (( rc == 0 )) || return 1
     case $kind in
       OWNER) return 0 ;;
+      REPL)
+        [[ $a =~ ^[0-9]+$ ]] || continue
+        for out in "$bus_dir/$a"-*.png; do
+          if [[ -e $out || -L $out ]]; then with_lock bus_invalidate "$a"; break; fi
+        done
+        continue
+        ;;
+      META)
+        incoming_hash=""
+        if [[ $a =~ ^:[0-9.]+$ && $b =~ ^[0-9]+$ ]] && [[ $(jq -sc 'length == 1 and (.[0] | type) == "array" and (.[0] | length) == 3' <<< "$c" 2>/dev/null) == true ]]; then
+          incoming_hash=$(jq -c . <<< "$c" | picture_hash)
+        fi
+        meta_call="$a $b"
+        continue
+        ;;
       PIC|PATH)
         out=
         if [[ $a =~ ^:[0-9.]+$ && $b =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]]; then
@@ -196,8 +330,12 @@ bus_loop() {
         fi
         # The hex is spent, whatever came of it.
         [[ $kind == PIC && $j == "$scratch"/*.hex ]] && rm -f -- "$j" "$j.raw"
+        use_hash=""
+        [[ $meta_call == "$a $b" ]] && use_hash=$incoming_hash
+        incoming_hash=""; meta_call=""
         if [[ -n $out && -s $out ]]; then
           pending["$a $b"]="$c|$id"
+          pending_hash["$a $b"]=$use_hash
           order+=("$a $b")
         else
           [[ -n $out ]] && rm -f -- "$out"
@@ -207,12 +345,9 @@ bus_loop() {
         [[ $a =~ ^:[0-9.]+$ && $b =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || continue
         [[ -n ${pending["$a $b"]:-} ]] || continue
         id=${pending["$a $b"]#*|}
-        out="$bus_dir/$c-${pending["$a $b"]%%|*}.png"
-        if mv -f -- "$scratch/$id.png" "$out" 2>/dev/null; then
-          with_lock bus_attach "$c" "${pending["$a $b"]%%|*}" "$out"
-          bus_trim_dir
-        fi
+        with_lock bus_publish "$c" "${pending["$a $b"]%%|*}" "$scratch/$id.png" "${pending_hash["$a $b"]:-}"
         unset 'pending["$a $b"]'
+        unset 'pending_hash["$a $b"]'
         local -a keep=()
         local k
         for k in "${order[@]}"; do [[ $k == "$a $b" ]] || keep+=("$k"); done
@@ -221,6 +356,18 @@ bus_loop() {
     esac
     bus_trim
   done
+}
+
+# Pictures left while the monitor was stopped may have missed a replacement.
+bus_clear_hold() {
+  local f
+  [[ -n $bus_dir && -d $bus_dir ]] || return 0
+  for f in "$bus_dir"/*; do
+    [[ -e $f || -L $f ]] || continue
+    bus_delete "$f"
+  done
+  [[ -n ${hold_meta:-} ]] && find "$hold_meta" -maxdepth 1 -type f -delete 2>/dev/null
+  return 0
 }
 
 cmd_bus() {
@@ -252,6 +399,7 @@ cmd_bus() {
       [[ -n $parent && $(ps -o ppid= -p "$self" 2>/dev/null | tr -d ' ') != "$parent" ]] && exit 0
       continue
     fi
+    with_lock bus_clear_hold
     exec 3< <(exec "${deathsig[@]}" busctl --user monitor --json=short \
       --match="type='method_call',interface='$bus_name',member='Notify'" \
       --match="type='method_return',sender='$owner'" \

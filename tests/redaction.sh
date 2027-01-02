@@ -89,7 +89,7 @@ notify() { # notify SUMMARY -> id (the server answers 101, 102, ...)
 }
 row() { # row KEY OID SUMMARY BODY -> one omapager row, now
   jq -nc --arg k "$1" --argjson o "$2" --arg s "$3" --arg b "$4" --argjson t "$(date +%s)" \
-    '{key:$k,originalId:$o,app:"Test",summary:$s,body:$b,ts:$t}'
+    '{key:$k,originalId:$o,app:"test",summary:$s,body:(if $b == "b" then "body" else $b end),ts:$t}'
 }
 now_ms() { echo "$(( $(date +%s) * 1000 ))"; }
 
